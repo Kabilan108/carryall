@@ -1,14 +1,16 @@
 import type { CarryallApi } from "@carryall/contracts/api";
 import type { Item, Sha256, UploadId } from "@carryall/contracts/domain";
+import { UploadIncomplete } from "@carryall/contracts/errors";
 import { uploadContentPath } from "@carryall/contracts/routes";
-import { Effect, Schedule, Schema } from "effect";
+import { Duration, Effect, Schedule, Schema } from "effect";
+import { HttpClient, HttpClientError } from "effect/http";
 import type { HttpApiClient } from "effect/http-api";
 
 import { Carryall } from "./api.ts";
 
 export class TransferFailed extends Schema.TaggedError<TransferFailed>()(
   "TransferFailed",
-  { cause: Schema.Defect() }
+  { cause: Schema.Defect(), status: Schema.optionalKey(Schema.Int) }
 ) {}
 
 export interface SendRequest {
@@ -37,29 +39,94 @@ export interface UploadOptions {
 
 export const chunkBytes = 64 * 1024 * 1024;
 
-const retries = Schedule.exponential("500 millis").pipe(
-  Schedule.upTo({ times: 6 })
-);
+const startRetries = 2;
+
+const retriesWithoutProgress = 6;
+
+const delayAfter = (failures: number) =>
+  Duration.millis(500 * 2 ** (failures - 1));
+
+const temporaryStatuses: ReadonlySet<number> = new Set([408, 409, 429]);
+
+const driveFullStatus = 507;
+
+const isTemporaryStatus = (status: number) =>
+  temporaryStatuses.has(status) ||
+  (status >= 500 && status !== driveFullStatus);
+
+type UploadError =
+  | Effect.Error<
+      ReturnType<
+        HttpApiClient.ForApi<typeof CarryallApi>["uploads"][
+          | "create"
+          | "finish"
+          | "get"]
+      >
+    >
+  | TransferFailed;
+
+const isTemporary = (error: UploadError): boolean => {
+  if (Schema.is(TransferFailed)(error)) {
+    return error.status === undefined || isTemporaryStatus(error.status);
+  }
+
+  if (HttpClientError.isHttpClientError(error)) {
+    return error.response === undefined
+      ? HttpClient.isTransientError(error)
+      : isTemporaryStatus(error.response.status);
+  }
+
+  return Schema.is(UploadIncomplete)(error);
+};
 
 export const upload = Effect.fn("upload")(function* upload(
   options: UploadOptions
 ) {
   const { uploads } = yield* Carryall;
+  const { size } = options.payload;
+  const create = uploads.create({ payload: options.payload });
 
-  const { id } =
-    options.resume === null
-      ? yield* uploads.create({ payload: options.payload })
-      : yield* uploads.get({ params: { id: options.resume } });
+  const resumeOrCreate = (id: UploadId) =>
+    uploads.get({ params: { id } }).pipe(
+      Effect.filterOrElse(
+        (found) => found.size === size,
+        () => create
+      ),
+      Effect.catchTag("NotFound", () => create)
+    );
+
+  const { id } = yield* (
+    options.resume === null ? create : resumeOrCreate(options.resume)
+  ).pipe(
+    Effect.retry({
+      schedule: Schedule.exponential("500 millis"),
+      times: startRetries,
+      while: isTemporary,
+    })
+  );
 
   options.onStarted(id);
 
-  const sendRest = Effect.gen(function* sendRest() {
-    let { offset } = yield* uploads.get({ params: { id } });
+  const sha256 = yield* Effect.cached(options.sha256);
+  let stored = -1;
+  let failures = 0;
 
-    while (offset < options.payload.size) {
+  const reached = (offset: number) => {
+    if (offset > stored) {
+      stored = offset;
+      failures = 0;
+    }
+
+    options.onProgress(offset);
+  };
+
+  const sendRestAndFinish = Effect.gen(function* sendRestAndFinish() {
+    let { offset } = yield* uploads.get({ params: { id } });
+    reached(offset);
+
+    while (offset < size) {
       const start = offset;
-      const end = Math.min(start + chunkBytes, options.payload.size);
-      options.onProgress(start);
+      const end = Math.min(start + chunkBytes, size);
 
       yield* options.send({
         end,
@@ -71,18 +138,27 @@ export const upload = Effect.fn("upload")(function* upload(
       });
 
       offset = end;
+      reached(offset);
     }
+
+    const item: Item = yield* uploads.finish({
+      params: { id },
+      payload: { sha256: yield* sha256 },
+    });
+
+    return item;
   });
 
-  yield* sendRest.pipe(Effect.retry(retries));
-  options.onProgress(options.payload.size);
+  return yield* sendRestAndFinish.pipe(
+    Effect.retry({
+      schedule: Schedule.forever.pipe(
+        Schedule.addDelay(() => Effect.sync(() => delayAfter(failures)))
+      ),
+      while: (error) => {
+        failures += 1;
 
-  const sha256 = yield* options.sha256;
-
-  const item: Item = yield* uploads.finish({
-    params: { id },
-    payload: { sha256 },
-  });
-
-  return item;
+        return isTemporary(error) && failures <= retriesWithoutProgress;
+      },
+    })
+  );
 });

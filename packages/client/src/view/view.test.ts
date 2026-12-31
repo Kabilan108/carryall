@@ -1,0 +1,559 @@
+import {
+  Alias,
+  Box,
+  Item,
+  ItemId,
+  Match,
+  SearchHit,
+  Sha256,
+  Version,
+} from "@carryall/contracts/domain";
+import { DriveFull, Refused } from "@carryall/contracts/errors";
+import { assert, describe, it } from "@effect/vitest";
+import { DateTime } from "effect";
+
+import { TransferFailed } from "../uploader.ts";
+import { closeCrop, cropAround } from "./crop.ts";
+import type { Place } from "./days.ts";
+import { dayMillis, dayOf, shortDayName, timeAgo } from "./days.ts";
+import { groupNote, keepNote, versionNote } from "./expiry.ts";
+import { failureText } from "./failures.ts";
+import {
+  detailLabel,
+  linksOf,
+  newestVersion,
+  previewOf,
+  shorten,
+  thumbnailOf,
+  typeOf,
+  webAddress,
+} from "./files.ts";
+import {
+  groupByDay,
+  inView,
+  machineTabs,
+  noFilters,
+  railDays,
+  recentSince,
+  sameName,
+} from "./listing.ts";
+import { Pasted, readPasted } from "./pasted.ts";
+import { foundFiles, foundPlaces, markWords, whereLabel } from "./search.ts";
+import { sentLabel, sizeLabel } from "./sizes.ts";
+import type { Sample } from "./transfers.ts";
+import { addSample, transferLabels } from "./transfers.ts";
+
+const london: Place = {
+  locale: "en-GB",
+  zone: DateTime.zoneMakeNamedUnsafe("Europe/London"),
+};
+
+const auckland: Place = {
+  locale: "en-GB",
+  zone: DateTime.zoneMakeNamedUnsafe("Pacific/Auckland"),
+};
+
+const at = (iso: string): number =>
+  DateTime.toEpochMillis(DateTime.makeUnsafe(iso));
+
+const now = at("2026-12-24T14:32:00Z");
+
+const version = (
+  number: number,
+  daysAgo: number,
+  fields: Partial<Version> = {}
+): Version =>
+  new Version({
+    addedBy: "agent",
+    createdAt: now - daysAgo * dayMillis - 240_000,
+    expiresAt: now + (14 - daysAgo) * dayMillis,
+    fileName: "koma-release.apk",
+    from: "sietch",
+    mediaType: "application/octet-stream",
+    number,
+    pageCount: null,
+    sha256: Sha256.make(String(number % 10).repeat(64)),
+    size: 48_200_000,
+    thumbnail: "none",
+    ...fields,
+  });
+
+const item = (
+  id: string,
+  versions: Item["versions"],
+  fields: Partial<Item> = {}
+): Item =>
+  new Item({
+    alias: null,
+    createdAt: now,
+    id: ItemId.make(id),
+    kept: false,
+    kind: "file",
+    name: versions[0].fileName,
+    updatedAt: now,
+    url: null,
+    versions,
+    ...fields,
+  });
+
+const linkTo = (url: string) =>
+  webAddress(item("a", [version(1, 0)], { kind: "link", url }));
+
+const pdfWith = (pageCount: number | null) => {
+  const only = version(1, 0, {
+    fileName: "lease.pdf",
+    mediaType: "application/pdf",
+    pageCount,
+  });
+
+  return [
+    previewOf(item("a", [only]), only),
+    detailLabel(item("a", [only]), only),
+  ];
+};
+
+const ids = (items: readonly Item[]) => items.map(({ id }) => String(id));
+
+const matchOn = (page: number, source: Match["source"] = "pdf") =>
+  new Match({
+    after: " set to 30 s",
+    before: "relay ",
+    box: new Box({ height: 0.02, width: 0.1, x: 0.4, y: 0.5 }),
+    hit: "timeout",
+    page,
+    source,
+  });
+
+const marked = (text: string, query: string) =>
+  markWords(text, query)
+    .map(({ hit, text: part }) => (hit ? `[${part}]` : part))
+    .join("");
+
+const every = (millis: number, bytes: number, count: number) => {
+  let samples: readonly Sample[] = [];
+
+  for (let index = 0; index < count; index += 1) {
+    samples = addSample(samples, { at: index * millis, sent: index * bytes });
+  }
+
+  return samples;
+};
+
+describe("days", () => {
+  it("counts days in the given time zone", () => {
+    const evening = at("2026-12-24T22:30:00Z");
+
+    assert.strictEqual(dayOf(auckland, evening) - dayOf(london, evening), 1);
+  });
+
+  it.each([
+    ["2026-12-24T14:31:30Z", "Just now"],
+    ["2026-12-24T14:33:00Z", "Just now"],
+    ["2026-12-24T14:28:00Z", "4 min ago"],
+    ["2026-12-24T13:20:00Z", "1 h ago"],
+    ["2026-12-23T09:00:00Z", "Yesterday"],
+    ["2026-12-21T09:00:00Z", "3 days ago"],
+    ["2026-11-09T09:00:00Z", "9 November"],
+    ["2025-11-09T09:00:00Z", "9 November 2025"],
+  ])("says when %s was", (when, expected) => {
+    assert.strictEqual(timeAgo(london, at(when), now), expected);
+  });
+
+  it("names rail days", () => {
+    const today = dayOf(london, now);
+
+    assert.deepStrictEqual(
+      [0, 1, 2, 45].map((age) => shortDayName(london, today - age, today)),
+      ["Today", "Yesterday", "Tue 22", "9 Nov"]
+    );
+  });
+});
+
+describe("sizes", () => {
+  it.each([
+    [0, "0 B"],
+    [999, "999 B"],
+    [6000, "6 KB"],
+    [820_000, "820 KB"],
+    [18_000_000, "18 MB"],
+    [48_200_000, "48.2 MB"],
+    [412_000_000, "412 MB"],
+    [3_400_000_000, "3.4 GB"],
+    [999_999, "1 MB"],
+    [999_960_000, "1 GB"],
+  ])("writes %i bytes", (bytes, expected) => {
+    assert.strictEqual(sizeLabel(bytes), expected);
+  });
+
+  it("keeps both numbers in the unit of the whole", () => {
+    assert.strictEqual(sentLabel(700_000_000, 3_400_000_000), "0.7 of 3.4 GB");
+  });
+});
+
+describe("files", () => {
+  it("recognises types from the media type, then the name", () => {
+    const types = [
+      version(1, 0),
+      version(1, 0, { fileName: "a.pdf", mediaType: "application/pdf" }),
+      version(1, 0, { fileName: "notes.md" }),
+      version(1, 0, { fileName: "bench.tar.zst" }),
+      version(1, 0, { fileName: "mystery" }),
+    ].map((each) => typeOf(item("a", [each]), each));
+
+    assert.deepStrictEqual(types, [
+      "android",
+      "pdf",
+      "text",
+      "archive",
+      "file",
+    ]);
+  });
+
+  it("only links to web addresses", () => {
+    assert.strictEqual(linkTo("https://a.example/b"), "https://a.example/b");
+    assert.isNull(linkTo("data:text/html,<b>"));
+  });
+
+  it("finds the newest version whatever the order", () => {
+    const koma = item("koma", [version(6, 1), version(7, 0), version(5, 3)]);
+
+    assert.strictEqual(newestVersion(koma).number, 7);
+  });
+
+  it("offers a fixed link and a moving one", () => {
+    const koma = item("koma", [version(7, 0)], { alias: Alias.make("koma") });
+
+    const links = linksOf(
+      koma,
+      newestVersion(koma),
+      "https://carryall.example.ts.net"
+    );
+
+    assert.deepStrictEqual(links, [
+      {
+        label: "Always version 7",
+        text: "carryall/f/77777777…",
+        url: "https://carryall.example.ts.net/f/7777777777777777/koma-release.apk",
+      },
+      {
+        label: "Always the newest version",
+        text: "carryall/koma/latest",
+        url: "https://carryall.example.ts.net/koma/latest",
+      },
+    ]);
+  });
+
+  it("uses small images as their own thumbnail until one is ready", () => {
+    const png = { fileName: "a.png", mediaType: "image/png" };
+
+    const thumbnail = (fields: Partial<Version>) => {
+      const only = version(1, 0, { ...png, ...fields });
+
+      return thumbnailOf(item("a", [only]), only);
+    };
+
+    assert.strictEqual(
+      thumbnail({ thumbnail: "ready" }),
+      "/api/items/a/versions/1/thumbnail"
+    );
+    assert.strictEqual(
+      thumbnail({ size: 9000, thumbnail: "pending" }),
+      "/f/1111111111111111/a.png"
+    );
+    assert.isNull(thumbnail({ size: 90_000_000, thumbnail: "pending" }));
+    assert.isNull(thumbnail({ mediaType: "image/svg+xml", size: 9000 }));
+  });
+
+  it("previews a PDF once its pages are counted", () => {
+    assert.deepStrictEqual(pdfWith(null), ["none", "PDF"]);
+    assert.deepStrictEqual(pdfWith(9), ["pages", "9 pages"]);
+  });
+
+  it("shortens long names in the middle", () => {
+    assert.strictEqual(shorten("home-screen-dark.png", 16), "home-sc…dark.png");
+  });
+});
+
+describe("expiry", () => {
+  const koma = item("koma", [version(7, 0), version(6, 1)]);
+
+  it("says when the chosen version goes", () => {
+    assert.strictEqual(
+      keepNote(london, koma, koma.versions[0], now),
+      "Version 7 deletes on 7 January, in 14 days"
+    );
+    assert.strictEqual(versionNote(london, version(6, 1), now), "13 days left");
+    assert.strictEqual(versionNote(london, version(1, 14), now), "Last day");
+  });
+
+  it("says kept files stay", () => {
+    const kept = version(1, 40, { expiresAt: null });
+
+    assert.strictEqual(
+      keepNote(london, item("a", [kept], { kept: true }), kept, now),
+      "Stays until you delete it"
+    );
+  });
+
+  it("describes a day only when its files go together", () => {
+    const old = item("old", [version(1, 9)]);
+
+    const renewed = item("new", [
+      version(1, 9, { expiresAt: now + dayMillis }),
+    ]);
+
+    assert.strictEqual(groupNote(london, [koma], now), "Deletes on 7 January");
+    assert.strictEqual(groupNote(london, [old], now), "Deletes in 5 days");
+    assert.strictEqual(groupNote(london, [old, renewed], now), "");
+  });
+});
+
+describe("listing", () => {
+  const koma = item("koma", [version(7, 0)]);
+
+  const photo = item("photo", [
+    version(1, 1, { addedBy: "you", from: "iPad" }),
+  ]);
+
+  const kept = item("kept", [version(1, 45, { expiresAt: null })], {
+    kept: true,
+  });
+
+  const released = item("released", [version(1, 45, { expiresAt: now + 1 })]);
+  const all = [koma, photo, kept, released];
+
+  it("keeps old kept files out of Recent but never hides an expiring one", () => {
+    assert.deepStrictEqual(ids(inView(all, noFilters, recentSince(now))), [
+      "koma",
+      "photo",
+      "released",
+    ]);
+    assert.deepStrictEqual(ids(inView(all, { ...noFilters, kept: true }, 0)), [
+      "kept",
+    ]);
+  });
+
+  it("counts machines and hides empty ones", () => {
+    assert.deepStrictEqual(
+      machineTabs([koma, photo], null).map(({ count, label }) => [
+        label,
+        count,
+      ]),
+      [
+        ["All machines", 2],
+        ["iPad", 1],
+        ["sietch", 1],
+      ]
+    );
+  });
+
+  it("keeps the chosen machine when it empties", () => {
+    assert.deepStrictEqual(
+      machineTabs([koma], "iPad").map(({ count, label }) => [label, count]),
+      [
+        ["All machines", 1],
+        ["iPad", 0],
+        ["sietch", 1],
+      ]
+    );
+  });
+
+  it("groups by day, newest first", () => {
+    assert.deepStrictEqual(
+      groupByDay(london, [photo, koma, kept], now).map(({ items, name }) => [
+        name,
+        ids(items),
+      ]),
+      [
+        ["Today", ["koma"]],
+        ["Yesterday", ["photo"]],
+        ["9 November", ["kept"]],
+      ]
+    );
+  });
+
+  it("puts all fourteen days on the rail, and only used days for kept files", () => {
+    const recent = railDays(
+      london,
+      groupByDay(london, [koma, photo, released], now),
+      false,
+      now
+    );
+
+    const onlyKept = railDays(
+      london,
+      groupByDay(london, [kept], now),
+      true,
+      now
+    );
+
+    assert.strictEqual(recent.length, 15);
+    assert.strictEqual(recent[1]?.label, "Yesterday, 1 file");
+    assert.strictEqual(recent[2]?.count, 0);
+    assert.deepStrictEqual(
+      onlyKept.map(({ shortName }) => shortName),
+      ["9 Nov"]
+    );
+  });
+
+  it("finds a file with the same name", () => {
+    assert.strictEqual(sameName(all, "koma-release.apk")?.id, koma.id);
+    assert.isNull(sameName(all, "other.apk"));
+  });
+});
+
+describe("search", () => {
+  const manual = item("manual", [
+    version(1, 3, {
+      fileName: "wiring-diagram.pdf",
+      mediaType: "application/pdf",
+      pageCount: 4,
+    }),
+  ]);
+
+  const hits = [
+    new SearchHit({
+      itemId: manual.id,
+      matches: [matchOn(1, "name"), matchOn(2), matchOn(4)],
+      version: 1,
+    }),
+    new SearchHit({
+      itemId: ItemId.make("deleted"),
+      matches: [matchOn(1)],
+      version: 1,
+    }),
+  ];
+
+  it("prefers a match in the contents and drops deleted files", () => {
+    const [first, ...rest] = foundFiles([manual], hits);
+
+    assert.strictEqual(rest.length, 0);
+    assert.strictEqual(first?.match && whereLabel(first.match), "Page 2");
+  });
+
+  it("steps through every place", () => {
+    assert.deepStrictEqual(
+      foundPlaces([manual], hits).map((found) => found.match?.page),
+      [2, 4]
+    );
+  });
+
+  it("marks the start of words, taking the query literally", () => {
+    assert.strictEqual(
+      marked("home-screen.png", "scr HOME"),
+      "[home]-[scr]een.png"
+    );
+    assert.strictEqual(marked("a (b).txt", "(b"), "a [(b]).txt");
+    assert.strictEqual(marked("untimed", "time"), "untimed");
+    assert.strictEqual(marked("anything", " "), "anything");
+  });
+
+  it("centres the crop on the match and fills the frame", () => {
+    const frame = { height: 158, width: 364 };
+
+    const crop = cropAround(
+      { height: 1684, width: 1190 },
+      frame,
+      {
+        height: 0.02,
+        width: 0.1,
+        x: 0.4,
+        y: 0.5,
+      },
+      closeCrop
+    );
+
+    assert.closeTo(crop.left + 0.45 * crop.width, frame.width / 2, 0.01);
+    assert.closeTo(crop.top + 0.51 * crop.height, frame.height / 2, 0.01);
+    assert.isAtLeast(crop.width, frame.width);
+  });
+
+  it("does not leave a gap when the match is in a corner", () => {
+    const frame = { height: 158, width: 364 };
+    const corner = { height: 0.02, width: 0.1, x: 0, y: 0 };
+
+    const crop = cropAround(
+      { height: 1684, width: 1190 },
+      frame,
+      corner,
+      closeCrop
+    );
+
+    assert.strictEqual(crop.left, 0);
+    assert.strictEqual(crop.top, 0);
+  });
+});
+
+describe("transfers", () => {
+  it("measures speed and time left", () => {
+    assert.deepStrictEqual(
+      transferLabels(every(100, 20_000_000, 11), 1_000_000_000),
+      {
+        fraction: 0.2,
+        left: "4 seconds left",
+        sent: "0.2 of 1 GB",
+        speed: "200 MB/s",
+      }
+    );
+  });
+
+  it("forgets old speed", () => {
+    const [first] = every(1000, 10, 30);
+
+    assert.strictEqual(first?.at, 24_000);
+  });
+
+  it("starts again when a retry goes back", () => {
+    const samples = addSample(every(100, 10, 5), { at: 900, sent: 5 });
+
+    assert.deepStrictEqual(samples, [{ at: 900, sent: 5 }]);
+  });
+
+  it("says it is checking once everything is sent", () => {
+    assert.strictEqual(
+      transferLabels(every(1000, 50, 3), 100).left,
+      "Checking"
+    );
+  });
+});
+
+describe("readPasted", () => {
+  it("tells links from text and names text by its first line", () => {
+    assert.deepStrictEqual(
+      readPasted(" https://a.example/b?c=1\n"),
+      Pasted.Link({ url: "https://a.example/b?c=1" })
+    );
+    assert.deepStrictEqual(
+      readPasted("../Fix: <b>three</b> things\nmore"),
+      Pasted.Text({
+        fileName: "Fix b three b things.txt",
+        text: "../Fix: <b>three</b> things\nmore",
+      })
+    );
+    assert.deepStrictEqual(
+      readPasted("data:text/html,<b>"),
+      Pasted.Text({
+        fileName: "data text html b.txt",
+        text: "data:text/html,<b>",
+      })
+    );
+    assert.isNull(readPasted(" \n "));
+  });
+});
+
+describe("failureText", () => {
+  it("explains what stopped", () => {
+    assert.strictEqual(
+      failureText(new DriveFull({ freeBytes: 98_000_000_000 })),
+      "The drive is almost full, so uploads are stopped. 98 GB is free"
+    );
+    assert.strictEqual(
+      failureText(new Refused({ reason: "Only web links can be added" })),
+      "Only web links can be added"
+    );
+    assert.strictEqual(
+      failureText(new TransferFailed({ cause: "reset" })),
+      "The connection dropped"
+    );
+  });
+});

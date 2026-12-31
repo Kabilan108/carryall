@@ -1,0 +1,154 @@
+import { assert, layer } from "@effect/vitest";
+import { Effect, Schema } from "effect";
+
+import { Bench, Described, reportedBy, write } from "./support.ts";
+
+const Listed = Schema.Array(Described);
+
+const Found = Schema.Array(
+  Schema.Struct({
+    ...Described.fields,
+    matches: Schema.Array(
+      Schema.Struct({
+        page: Schema.NullOr(Schema.Int),
+        source: Schema.String,
+        text: Schema.String,
+      })
+    ),
+  })
+);
+
+const Removed = Schema.Struct({
+  id: Schema.String,
+  version: Schema.NullOr(Schema.Int),
+});
+
+const add = Effect.fnUntraced(function* add(
+  name: string,
+  contents: string,
+  ...flags: readonly string[]
+) {
+  const { json } = yield* Bench;
+  yield* write(name, contents);
+
+  return yield* json(Described, ["put", name, ...flags]);
+});
+
+layer(Bench.layer, { excludeTestServices: true })("carry items", (it) => {
+  it.effect("lists newest first and filters", () =>
+    Effect.gen(function* test() {
+      const { json, run } = yield* Bench;
+      const older = yield* add("older.txt", "older");
+      const newer = yield* add("newer.txt", "newer", "--keep");
+      const all = yield* json(Listed, ["ls"]);
+      const kept = yield* json(Listed, ["ls", "--kept"]);
+      const here = yield* json(Listed, ["ls", "--from", "TestBox"]);
+      const text = yield* run(["ls", "--kept"]);
+      const elsewhere = yield* run(["ls", "--from", "nowhere"]);
+
+      assert.isBelow(
+        all.findIndex(({ id }) => id === newer.id),
+        all.findIndex(({ id }) => id === older.id)
+      );
+
+      assert.include(
+        kept.map(({ id }) => id),
+        newer.id
+      );
+      assert.notInclude(
+        kept.map(({ id }) => id),
+        older.id
+      );
+      assert.strictEqual(here.length, all.length);
+      assert.include(text.stdout, `newer.txt  5 B  ${newer.link}\n`);
+      assert.strictEqual(elsewhere.stdout, "Nothing here.\n");
+    })
+  );
+
+  it.effect("finds by name", () =>
+    Effect.gen(function* test() {
+      const { json, run } = yield* Bench;
+      const added = yield* add("quarterly budget.txt", "numbers");
+      const [found] = yield* json(Found, ["find", "quarterly", "budg"]);
+      const nothing = yield* run(["find", "zebra"]);
+
+      assert.strictEqual(found?.id, added.id);
+      assert.strictEqual(found?.matches[0]?.source, "name");
+      assert.strictEqual(nothing.stdout, "Nothing found.\n");
+      assert.strictEqual(nothing.code, 0);
+    })
+  );
+
+  it.effect("keeps and stops keeping", () =>
+    Effect.gen(function* test() {
+      const { json, run } = yield* Bench;
+      const { id } = yield* add("keep me.txt", "keep");
+      const kept = yield* json(Described, ["keep", id]);
+      const released = yield* run(["unkeep", id]);
+
+      assert.isTrue(kept.kept);
+      assert.isNull(kept.expiresAt);
+
+      assert.match(
+        released.stdout,
+        /^keep me\.txt will be deleted on \d{4}-\d\d-\d\d\n$/u
+      );
+    })
+  );
+
+  it.effect("deletes one version, then the item", () =>
+    Effect.gen(function* test() {
+      const { json, run } = yield* Bench;
+      const first = yield* add("log.txt", "one", "--as", "log");
+      yield* add("log.txt", "two", "--as", "log");
+      const second = yield* run(["rm", "log", "--version", "2"]);
+      const [left] = yield* json(Listed, ["ls"]);
+      const removed = yield* json(Removed, ["rm", "log"]);
+      const gone = yield* reportedBy(["rm", "log"]);
+
+      assert.strictEqual(second.stdout, "Deleted version 2 of log.txt\n");
+      assert.strictEqual(left?.version, 1);
+      assert.deepStrictEqual(removed, { id: first.id, version: null });
+      assert.strictEqual(gone.error.code, "NotFound");
+    })
+  );
+
+  it.effect("deletes only the linked version", () =>
+    Effect.gen(function* test() {
+      const { json } = yield* Bench;
+      const first = yield* add("pinned.txt", "pin one", "--as", "pinned");
+      const second = yield* add("pinned.txt", "pin two", "--as", "pinned");
+      const removed = yield* json(Removed, ["rm", first.link]);
+
+      assert.deepStrictEqual(removed, { id: first.id, version: 1 });
+
+      const [left] = yield* json(Listed, ["ls"]);
+      assert.strictEqual(left?.sha256, second.sha256);
+    })
+  );
+
+  it.effect("asks for an ID when a link fits several items", () =>
+    Effect.gen(function* test() {
+      const one = yield* add("twin.txt", "same bytes");
+      const two = yield* add("twin.txt", "same bytes");
+      const refused = yield* reportedBy(["rm", one.link]);
+
+      assert.notStrictEqual(one.id, two.id);
+      assert.strictEqual(refused.error.code, "Ambiguous");
+      assert.include(refused.error.message, two.id);
+    })
+  );
+
+  it.effect("shows the service status", () =>
+    Effect.gen(function* test() {
+      const { run, url } = yield* Bench;
+      const { stdout } = yield* run(["status"]);
+
+      assert.match(
+        stdout,
+        /^\S+ {2}version \S+\nThis device is testbox\n.+ free\n$/u
+      );
+      assert.isTrue(stdout.startsWith(url));
+    })
+  );
+});

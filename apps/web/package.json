@@ -12,10 +12,12 @@
     "@carryall/client": "workspace:*",
     "@carryall/contracts": "workspace:*",
     "@effect/atom-react": "catalog:",
+    "@fontsource-variable/hanken-grotesk": "6.0.2",
     "effect": "catalog:",
     "lucide-react": "1.97.0",
     "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "react-dom": "19.3.1",
+    "uqr": "0.1.3"
   },
   "devDependencies": {
     "@tailwindcss/vite": "4.3.5",
