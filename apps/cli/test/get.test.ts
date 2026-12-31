@@ -136,14 +136,34 @@ layer(Bench.layer, { excludeTestServices: true })("carry get", (it) => {
       yield* write("dest/other.txt", "keep this");
       yield* run(["get", report.link, "--to", "dest/", "--force"]);
 
-      const unknown = yield* reportedBy([
-        "get",
-        `${url}/f/${report.sha256.slice(0, 16)}/renamed.txt`,
-      ]);
+      const hash = report.sha256.slice(0, 16);
+
+      const unnamed = yield* reportedBy(["get", `${url}/f/${hash}`]);
 
       assert.strictEqual(yield* read("dest/report.txt"), "shared contents");
       assert.strictEqual(yield* read("dest/other.txt"), "keep this");
-      assert.strictEqual(unknown.error.code, "Ambiguous");
+      assert.strictEqual(unnamed.error.code, "Ambiguous");
+    })
+  );
+
+  it.effect("saves under the link's name when no version has it", () =>
+    Effect.gen(function* test() {
+      const fs = yield* FileSystem.FileSystem;
+      const { file, json, run, url } = yield* Bench;
+      yield* write("second.txt", "only once");
+      const second = yield* json(Described, ["put", "second.txt"]);
+      yield* fs.makeDirectory(file("under"));
+      yield* write("under/second.txt", "keep this");
+      const link = `${url}/f/${second.sha256.slice(0, 16)}`;
+
+      for (const name of ["first.txt", "..%2Fup.txt"]) {
+        yield* run(["get", `${link}/${name}`, "--to", "under", "--force"]);
+      }
+
+      assert.strictEqual(yield* read("under/first.txt"), "only once");
+      assert.strictEqual(yield* read("under/.._up.txt"), "only once");
+      assert.strictEqual(yield* read("under/second.txt"), "keep this");
+      assert.isFalse(yield* fs.exists(file("up.txt")));
     })
   );
 

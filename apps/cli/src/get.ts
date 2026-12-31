@@ -62,12 +62,12 @@ export const get = Effect.fn("get")(function* get(options: GetOptions) {
   const paths = yield* Path.Path;
   const client = yield* HttpClient.HttpClient;
 
-  const { item, version } = yield* locateFile(
+  const { item, linkName, version } = yield* locateFile(
     options.reference,
     options.version
   );
 
-  const target = yield* chooseTarget(options.to, version.fileName);
+  const target = yield* chooseTarget(options.to, linkName ?? version.fileName);
 
   if (!options.force && (yield* fs.exists(target))) {
     return yield* alreadyExists(target);

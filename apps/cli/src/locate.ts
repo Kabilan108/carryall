@@ -13,58 +13,82 @@ export const allItems = Effect.gen(function* allItems() {
   return (yield* items.list({ query: {} })).items ?? [];
 });
 
-const locateAll = Effect.fnUntraced(function* locateAll(reference: string) {
-  const [first, ...others] = findReferenced(yield* allItems, reference);
+type Matches = readonly [Referenced, ...Referenced[]];
 
-  return first === undefined
-    ? yield* new NotFound({ what: reference })
-    : ([first, ...others] as const);
+const orNotFound = (
+  [first, ...others]: readonly Referenced[],
+  what: string
+): Effect.Effect<Matches, NotFound> =>
+  first === undefined
+    ? new NotFound({ what })
+    : Effect.succeed([first, ...others]);
+
+const contentsAt = Effect.fnUntraced(function* contentsAt(reference: string) {
+  return yield* orNotFound(
+    findReferenced(yield* allItems, reference),
+    reference
+  );
 });
 
-const severalItems = (matches: readonly Referenced[]) =>
+const severalItems = (matches: Matches) =>
   new Problem({
     code: "Ambiguous",
     message: `Several items match. Use one of these: ${[...new Set(matches.map(({ item }) => itemPath(item.id)))].join(", ")}`,
   });
 
-const inOneItem = Effect.fnUntraced(function* inOneItem(reference: string) {
-  const matches = yield* locateAll(reference);
-  const [{ item }] = matches;
+const inOneItem = (matches: Matches): Effect.Effect<Matches, Problem> =>
+  matches.every(({ item }) => item.id === matches[0].item.id)
+    ? Effect.succeed(matches)
+    : severalItems(matches);
 
-  return matches.every((match) => match.item.id === item.id)
-    ? matches
-    : yield* severalItems(matches);
+const changeableAt = Effect.fnUntraced(function* changeableAt(
+  reference: string
+) {
+  const matches = yield* contentsAt(reference);
+
+  const named = matches.filter(
+    ({ linkName, version }) =>
+      linkName === null || linkName === version.fileName
+  );
+
+  return yield* inOneItem(yield* orNotFound(named, reference));
 });
 
 export const locateItem = Effect.fn("locateItem")(function* locateItem(
   reference: string
 ) {
-  const [{ item }] = yield* inOneItem(reference);
+  const [{ item }] = yield* changeableAt(reference);
 
   return item;
 });
 
 const numbered = Effect.fnUntraced(function* numbered(
-  reference: string,
-  number: number
+  matches: Matches,
+  number: number,
+  reference: string
 ) {
-  const item = yield* locateItem(reference);
-  const version = item.versions.find((one) => one.number === number);
+  const [{ exact, item, linkName }] = matches;
+
+  const versions = exact
+    ? matches.map(({ version }) => version)
+    : item.versions;
+
+  const version = versions.find((one) => one.number === number);
 
   return version === undefined
     ? yield* new NotFound({ what: `version ${number} of ${reference}` })
-    : { exact: true, item, version };
+    : { exact: true, item, linkName, version };
 });
 
 export const locateVersion = Effect.fn("locateVersion")(function* locateVersion(
   reference: string,
   number: Option.Option<number>
 ) {
-  if (Option.isSome(number)) {
-    return yield* numbered(reference, number.value);
-  }
+  const matches = yield* changeableAt(reference);
 
-  const matches = yield* inOneItem(reference);
+  if (Option.isSome(number)) {
+    return yield* numbered(matches, number.value, reference);
+  }
 
   return matches.length === 1
     ? matches[0]
@@ -78,18 +102,22 @@ export const locateFile = Effect.fn("locateFile")(function* locateFile(
   reference: string,
   number: Option.Option<number>
 ) {
+  const matches = yield* contentsAt(reference);
+
   if (Option.isSome(number)) {
-    return yield* numbered(reference, number.value);
+    return yield* numbered(yield* inOneItem(matches), number.value, reference);
   }
 
-  const matches = yield* locateAll(reference);
   const [first] = matches;
 
-  return matches.every(
-    ({ version }) =>
+  const sameFile = matches.every(
+    ({ exact, linkName, version }) =>
+      exact &&
       version.sha256 === first.version.sha256 &&
-      version.fileName === first.version.fileName
-  )
+      (linkName !== null || version.fileName === first.version.fileName)
+  );
+
+  return matches.length === 1 || sameFile
     ? first
     : yield* severalItems(matches);
 });

@@ -136,6 +136,8 @@ layer(Bench.layer, { excludeTestServices: true })("carry items", (it) => {
       const refused = yield* reportedBy(["rm", first.link]);
       const kept = yield* json(Described, ["keep", first.link]);
 
+      const outside = yield* reportedBy(["rm", first.link, "--version", "2"]);
+
       const removed = yield* json(Removed, [
         "rm",
         first.link,
@@ -143,10 +145,44 @@ layer(Bench.layer, { excludeTestServices: true })("carry items", (it) => {
         "1",
       ]);
 
+      const other = yield* json(Removed, ["rm", "aba", "--version", "2"]);
+
       assert.strictEqual(refused.error.code, "Ambiguous");
+      assert.strictEqual(outside.error.code, "NotFound");
+      assert.deepStrictEqual(other, { id: first.id, version: 2 });
       assert.include(refused.error.message, "versions 3, 1");
       assert.strictEqual(kept.id, first.id);
       assert.deepStrictEqual(removed, { id: first.id, version: 1 });
+    })
+  );
+
+  it.effect("changes nothing when a link's name is gone", () =>
+    Effect.gen(function* test() {
+      const { json, run } = yield* Bench;
+      const first = yield* add("gone.txt", "shared by both");
+      const second = yield* add("stays.txt", "shared by both", "--keep");
+      yield* run(["rm", first.link]);
+
+      for (const command of ["rm", "keep", "unkeep"]) {
+        const refused = yield* reportedBy([command, first.link]);
+        assert.strictEqual(refused.error.code, "NotFound");
+      }
+
+      const kept = yield* json(Listed, ["ls", "--kept"]);
+      assert.include(
+        kept.map(({ id }) => id),
+        second.id
+      );
+    })
+  );
+
+  it.effect("refuses a word that is an ID and an alias of twins", () =>
+    Effect.gen(function* test() {
+      const one = yield* add("twins.txt", "twins");
+      yield* add("twins.txt", "twins", "--as", one.id);
+      const refused = yield* reportedBy(["get", one.id, "--to", "twin-copy"]);
+
+      assert.strictEqual(refused.error.code, "Ambiguous");
     })
   );
 
