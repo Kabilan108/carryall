@@ -16,6 +16,7 @@ import {
   createUpload,
   put,
   request,
+  settled,
   startServer,
   temporaryFolder,
 } from "./harness.ts";
@@ -55,7 +56,7 @@ describe("items", () => {
         [2, 1]
       );
 
-      assert.strictEqual(second.versions[0].thumbnail, "none");
+      assert.strictEqual(second.versions[0].thumbnail, "pending");
       assert.isNull(second.versions[0].pageCount);
 
       const fixed = yield* request(
@@ -81,7 +82,8 @@ describe("items", () => {
     Effect.gen(function* test() {
       const server = yield* startServer(yield* temporaryFolder);
       const target = alias("koma");
-      const first = yield* put(server, { contents: "one", target });
+      const { id } = yield* put(server, { contents: "one", target });
+      const first = yield* settled(server, id);
       const before = yield* server.api.items.list({ query: {} });
       yield* TestClock.adjust("1 minute");
 
@@ -322,10 +324,12 @@ describe("items", () => {
     }).pipe(Effect.provide(TestPlatform))
   );
 
-  it.effect("have no thumbnails or pages yet", () =>
+  it.effect("have no thumbnails or pages when they are plain text", () =>
     Effect.gen(function* test() {
       const server = yield* startServer(yield* temporaryFolder);
       const { id } = yield* put(server, { contents: "one" });
+      const { versions } = yield* settled(server, id);
+      assert.strictEqual(versions[0].thumbnail, "none");
       const base = `/api/items/${id}/versions/1`;
 
       for (const path of [`${base}/thumbnail`, `${base}/pages/1`]) {

@@ -100,7 +100,12 @@ const make = Effect.gen(function* make() {
 
   const versionColumns = sql`itemId, number, sha256, size, fileName, mediaType,
     device AS "from", addedBy, createdAt, expiresAt,
-    'none' AS thumbnail, NULL AS pageCount`;
+    CASE (
+      SELECT state FROM steps
+      WHERE steps.sha256 = versions.sha256 AND name = 'thumbnail'
+    ) WHEN 'done' THEN 'ready' WHEN 'none' THEN 'none' WHEN 'failed' THEN 'none'
+      ELSE 'pending' END AS thumbnail,
+    (SELECT pageCount FROM blobs WHERE blobs.sha256 = versions.sha256) AS pageCount`;
 
   const versionRows = SqlSchema.findAll({
     Request: Schema.Void,

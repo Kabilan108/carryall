@@ -12,8 +12,10 @@ import { Downloads } from "./downloads.ts";
 import { Guard } from "./guard.ts";
 import { Items } from "./items.ts";
 import { Page } from "./page.ts";
+import { Previews } from "./previews.ts";
+import { Processing } from "./processing/processing.ts";
+import { Search } from "./processing/search.ts";
 import { Receiving } from "./receiving.ts";
-import { Search } from "./search.ts";
 import { Settings } from "./settings.ts";
 import { Uploads } from "./uploads.ts";
 
@@ -31,14 +33,14 @@ const Listener = Layer.unwrap(
   })
 );
 
-const Storage = Layer.mergeAll(Cleanup, Search.layer).pipe(
+const Storage = Layer.mergeAll(Cleanup, Processing.layer, Search.layer).pipe(
   Layer.provideMerge(Uploads.layer),
   Layer.provideMerge(Items.layer),
   Layer.provideMerge(Blobs.layer),
   Layer.provide(SecureRandom.layerWebCrypto)
 );
 
-const Routes = Layer.mergeAll(Api, Receiving, Downloads, Page).pipe(
+const Routes = Layer.mergeAll(Api, Receiving, Downloads, Previews, Page).pipe(
   Layer.provide(Guard)
 );
 

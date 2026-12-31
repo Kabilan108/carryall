@@ -2,6 +2,7 @@ import { SqliteClient, SqliteMigrator } from "@effect/sql-sqlite-bun";
 import { Effect, FileSystem, Layer, Path } from "effect";
 import { SqlClient } from "effect/sql";
 
+import { createProcessingTables } from "./processing/tables.ts";
 import { Settings } from "./settings.ts";
 
 const createTables = Effect.gen(function* createTables() {
@@ -68,5 +69,8 @@ const client = Layer.unwrap(
 );
 
 export const Database = SqliteMigrator.layer({
-  loader: SqliteMigrator.fromRecord({ "0001_create_tables": createTables }),
+  loader: SqliteMigrator.fromRecord({
+    "0001_create_tables": createTables,
+    "0002_create_processing_tables": createProcessingTables,
+  }),
 }).pipe(Layer.provideMerge(client));

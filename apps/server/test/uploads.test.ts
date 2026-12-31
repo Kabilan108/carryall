@@ -259,11 +259,12 @@ describe("uploads", () => {
         concurrency: 2,
       });
 
-      assert.deepStrictEqual(second, first);
-      assert.deepStrictEqual(yield* finish, first);
+      assert.strictEqual(second.id, first.id);
+      assert.strictEqual((yield* finish).id, first.id);
 
       const { items } = yield* server.api.items.list({ query: {} });
       assert.strictEqual(items?.length, 1);
+      assert.strictEqual(items?.[0]?.versions.length, 1);
     }).pipe(Effect.provide(TestPlatform))
   );
 
@@ -409,7 +410,8 @@ describe("uploads", () => {
         payload: { sha256: null },
       });
 
-      assert.deepStrictEqual(again, item);
+      assert.strictEqual(again.id, item.id);
+      assert.strictEqual(again.versions.length, 1);
       const path = filePath(item.versions[0].sha256, "note.txt");
       assert.strictEqual((yield* request(second, "GET", path)).body, "abc");
     }).pipe(Effect.provide(TestPlatform))
@@ -473,7 +475,9 @@ describe("uploads", () => {
         Exit.isFailure
       );
 
-      assert.deepStrictEqual(yield* finish, item);
+      const again = yield* finish;
+      assert.strictEqual(again.id, item.id);
+      assert.strictEqual(again.versions.length, 1);
     }).pipe(Effect.provide(TestPlatform))
   );
 

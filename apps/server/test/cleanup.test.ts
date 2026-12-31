@@ -11,6 +11,7 @@ import {
   filesIn,
   put,
   request,
+  settled,
   sha256,
   startServer,
   temporaryFolder,
@@ -85,6 +86,7 @@ describe("cleanup", () => {
     Effect.gen(function* test() {
       const server = yield* startServer(yield* temporaryFolder);
       const { id } = yield* put(server, { contents: "a", kept: true });
+      yield* settled(server, id);
       yield* TestClock.adjust("100 days");
 
       const update = (kept: boolean) =>

@@ -64,7 +64,7 @@ Bodies are streamed. Nothing holds a whole file in memory.
 - `q` matches every word, by prefix, in file names, text files, PDFs and text in images. Results are newest first, one hit per item, using its newest version that matches.
 - Matches say where: `page` for PDFs, and `box` (fractions of the page or image, 0 to 1) for PDFs and images.
 - A background worker processes each new blob once: thumbnail, page count, text. Failure marks the step and never affects the file. Tools run as child processes with a time limit. Work left over from a restart continues.
-- Limits: text files up to 5 MB, PDFs up to 200 pages, images up to 60 megapixels.
+- Limits: text files up to 5 MB, text from the first 200 pages of a PDF, images up to 60 megapixels.
 - Steps are a list, so another one such as tagging can be added later and run over old files. Do not build tagging now.
 
 ## Command line

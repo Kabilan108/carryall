@@ -12,8 +12,14 @@ import { parseRange } from "./range.ts";
 const inlineTypes =
   /^(?:image\/(?!svg)|audio\/|video\/|application\/pdf$|text\/plain$)/u;
 
-const securityPolicy =
-  "sandbox; default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'";
+export const safetyHeaders = {
+  "content-security-policy":
+    "sandbox; default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'",
+  "cross-origin-resource-policy": "same-origin",
+  "x-content-type-options": "nosniff",
+};
+
+export const immutable = "private, max-age=31536000, immutable";
 
 const disposition = (file: StoredFile, name: string): string => {
   const kind = inlineTypes.test(file.mediaType) ? "inline" : "attachment";
@@ -40,7 +46,7 @@ const ItemParams = Schema.Struct({ id: ItemId });
 
 const respondNotFound = HttpServerResponse.schemaJson(NotFound);
 
-const orMissing = <A, R>(
+export const orMissing = <A, R>(
   response: Effect.Effect<A, NotFound | Schema.SchemaError, R>
 ) =>
   response.pipe(
@@ -66,17 +72,15 @@ export const Downloads = HttpRouter.use(
       const etag = `"${file.sha256}"`;
 
       const headers = {
+        ...safetyHeaders,
         "accept-ranges": "bytes",
         "cache-control": cacheControl,
         "content-disposition": disposition(file, name),
-        "content-security-policy": securityPolicy,
         "content-type":
           file.mediaType === "text/plain"
             ? "text/plain; charset=utf-8"
             : file.mediaType,
-        "cross-origin-resource-policy": "same-origin",
         etag,
-        "x-content-type-options": "nosniff",
       };
 
       const known = request.headers["if-none-match"];
@@ -130,7 +134,7 @@ export const Downloads = HttpRouter.use(
         const { hash, name } = yield* HttpRouter.schemaPathParams(FileParams);
         const file = yield* items.findFile(hash, name);
 
-        return yield* send(file, name, "private, max-age=31536000, immutable");
+        return yield* send(file, name, immutable);
       }).pipe(orMissing)
     );
 

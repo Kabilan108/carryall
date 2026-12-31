@@ -3,6 +3,7 @@ import { Database } from "bun:sqlite";
 import { Carryall } from "@carryall/client/api";
 import { Alias, Sha256 } from "@carryall/contracts/domain";
 import type {
+  ItemId,
   ItemKind,
   UploadId,
   UploadTarget,
@@ -127,8 +128,10 @@ export const request = Effect.fnUntraced(function* request(
   };
 });
 
-export const bytes = (text: string): Uint8Array =>
-  new TextEncoder().encode(text);
+export const bytes = (contents: string | Uint8Array): Uint8Array =>
+  contents instanceof Uint8Array
+    ? contents
+    : new TextEncoder().encode(contents);
 
 export const sendContent = (
   server: TestServer,
@@ -142,7 +145,7 @@ export const sendContent = (
   });
 
 interface TestFile {
-  readonly contents: string;
+  readonly contents: string | Uint8Array;
   readonly fileName?: string;
   readonly mediaType?: string;
   readonly kind?: ItemKind;
@@ -228,6 +231,11 @@ export const eventually = <A, E, R>(
         Effect.andThen(Effect.suspend(() => eventually(check, accept)))
       )
     )
+  );
+
+export const settled = (server: TestServer, id: ItemId) =>
+  eventually(server.api.items.get({ params: { id } }), ({ versions }) =>
+    versions.every(({ thumbnail }) => thumbnail !== "pending")
   );
 
 export const afterHours = <A, E, R>(

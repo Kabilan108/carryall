@@ -6,7 +6,8 @@ import { HttpApiBuilder } from "effect/http-api";
 import { version } from "../package.json";
 import { Caller } from "./guard.ts";
 import { Items } from "./items.ts";
-import { Search } from "./search.ts";
+import { Processing } from "./processing/processing.ts";
+import { Search } from "./processing/search.ts";
 import { Uploads } from "./uploads.ts";
 
 const ItemHandlers = HttpApiBuilder.group(
@@ -14,12 +15,13 @@ const ItemHandlers = HttpApiBuilder.group(
   "items",
   Effect.fnUntraced(function* handleItems(handlers) {
     const items = yield* Items;
+    const processing = yield* Processing;
     const uploads = yield* Uploads;
 
     return handlers.handleAll({
       addLink: Effect.fnUntraced(function* addLink({ payload }) {
         return yield* uploads.addLink(payload, yield* Caller);
-      }),
+      }, Effect.ensuring(processing.wake)),
       get: ({ params }) => items.get(params.id),
       list: Effect.fnUntraced(function* list({ query }) {
         const revision = yield* items.revision;
@@ -41,6 +43,7 @@ const UploadHandlers = HttpApiBuilder.group(
   CarryallApi,
   "uploads",
   Effect.fnUntraced(function* handleUploads(handlers) {
+    const processing = yield* Processing;
     const uploads = yield* Uploads;
 
     return handlers.handleAll({
@@ -49,7 +52,9 @@ const UploadHandlers = HttpApiBuilder.group(
         return yield* uploads.create(payload, yield* Caller);
       }),
       finish: ({ params, payload }) =>
-        uploads.finish(params.id, payload.sha256),
+        uploads
+          .finish(params.id, payload.sha256)
+          .pipe(Effect.ensuring(processing.wake)),
       get: ({ params }) => uploads.get(params.id),
     });
   })
