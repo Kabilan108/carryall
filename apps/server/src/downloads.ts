@@ -1,0 +1,146 @@
+import { Alias } from "@carryall/contracts/domain";
+import { NotFound } from "@carryall/contracts/errors";
+import { hashPrefixLength } from "@carryall/contracts/routes";
+import { Effect, Schema } from "effect";
+import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+
+import { Blobs } from "./blobs.ts";
+import { Items } from "./items.ts";
+import type { StoredFile } from "./items.ts";
+import { parseRange } from "./range.ts";
+
+const inlineTypes =
+  /^(?:image\/(?!svg)|audio\/|video\/|application\/pdf$|text\/plain$)/u;
+
+const securityPolicy =
+  "sandbox; default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'";
+
+const disposition = (file: StoredFile, name: string): string => {
+  const kind = inlineTypes.test(file.mediaType) ? "inline" : "attachment";
+  const plain = name.replaceAll(/[^\w .-]/gu, "_");
+
+  const exact = encodeURIComponent(name).replaceAll(
+    /['()*]/gu,
+    (character) => `%${character.codePointAt(0)?.toString(16)}`
+  );
+
+  return `${kind}; filename="${plain}"; filename*=UTF-8''${exact}`;
+};
+
+const FileParams = Schema.Struct({
+  hash: Schema.String.check(
+    Schema.isPattern(new RegExp(`^[0-9a-f]{${hashPrefixLength},64}$`, "u"))
+  ),
+  name: Schema.String,
+});
+
+const LatestParams = Schema.Struct({ alias: Alias });
+
+const respondNotFound = HttpServerResponse.schemaJson(NotFound);
+
+const orMissing = <A, R>(
+  response: Effect.Effect<A, NotFound | Schema.SchemaError, R>
+) =>
+  response.pipe(
+    Effect.catchTags({
+      NotFound: (error) =>
+        respondNotFound(error, { status: 404 }).pipe(Effect.orDie),
+      SchemaError: () =>
+        Effect.succeed(HttpServerResponse.empty({ status: 404 })),
+    })
+  );
+
+export const Downloads = HttpRouter.use(
+  Effect.fnUntraced(function* addDownloads(router) {
+    const items = yield* Items;
+    const blobs = yield* Blobs;
+
+    const send = Effect.fnUntraced(function* send(
+      file: StoredFile,
+      name: string,
+      cacheControl: string
+    ) {
+      const request = yield* HttpServerRequest.HttpServerRequest;
+      const etag = `"${file.sha256}"`;
+
+      const headers = {
+        "accept-ranges": "bytes",
+        "cache-control": cacheControl,
+        "content-disposition": disposition(file, name),
+        "content-security-policy": securityPolicy,
+        "content-type":
+          file.mediaType === "text/plain"
+            ? "text/plain; charset=utf-8"
+            : file.mediaType,
+        "cross-origin-resource-policy": "same-origin",
+        etag,
+        "x-content-type-options": "nosniff",
+      };
+
+      const known = request.headers["if-none-match"];
+
+      if (known?.split(",").some((tag) => tag.trim() === etag) === true) {
+        return HttpServerResponse.empty({ headers, status: 304 });
+      }
+
+      const wanted = request.headers.range;
+      const condition = request.headers["if-range"];
+
+      const range =
+        wanted === undefined ||
+        request.method === "HEAD" ||
+        (condition !== undefined && condition !== etag)
+          ? "whole"
+          : parseRange(wanted, file.size);
+
+      const contents = Bun.file(blobs.blobPath(file.sha256));
+
+      if (range === "unsatisfiable") {
+        return HttpServerResponse.empty({
+          headers: { ...headers, "content-range": `bytes */${file.size}` },
+          status: 416,
+        });
+      }
+
+      if (range === "whole") {
+        return HttpServerResponse.raw(
+          wanted === undefined ? contents : contents.stream(),
+          { headers: { ...headers, "content-length": `${file.size}` } }
+        );
+      }
+
+      const { end, start } = range;
+
+      return HttpServerResponse.raw(contents.slice(start, end), {
+        headers: {
+          ...headers,
+          "content-length": `${end - start}`,
+          "content-range": `bytes ${start}-${end - 1}/${file.size}`,
+        },
+        status: 206,
+      });
+    });
+
+    yield* router.add(
+      "GET",
+      "/f/:hash/:name",
+      Effect.gen(function* fixedFile() {
+        const { hash, name } = yield* HttpRouter.schemaPathParams(FileParams);
+        const file = yield* items.findFile(hash, name);
+
+        return yield* send(file, name, "private, max-age=31536000, immutable");
+      }).pipe(orMissing)
+    );
+
+    yield* router.add(
+      "GET",
+      "/:alias/latest",
+      Effect.gen(function* latestFile() {
+        const { alias } = yield* HttpRouter.schemaPathParams(LatestParams);
+        const file = yield* items.newestFile(alias);
+
+        return yield* send(file, file.fileName, "no-store");
+      }).pipe(orMissing)
+    );
+  })
+);

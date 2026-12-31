@@ -25,6 +25,9 @@
             pkgs.ffmpeg-headless
             pkgs.zstd
           ];
+          shellHook = ''
+            export PATH="$PWD/node_modules/.bin:$PATH"
+          '';
         };
       });
 

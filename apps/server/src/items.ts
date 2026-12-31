@@ -1,0 +1,446 @@
+import {
+  Alias,
+  EpochMillis,
+  Item,
+  ItemId,
+  ItemKind,
+  Sha256,
+  UploadTarget,
+  Version,
+} from "@carryall/contracts/domain";
+import type { Sender, UploadId } from "@carryall/contracts/domain";
+import { AliasTaken, NotFound, Refused } from "@carryall/contracts/errors";
+import { reservedAliases } from "@carryall/contracts/routes";
+import {
+  Array,
+  Clock,
+  Context,
+  Duration,
+  Effect,
+  Layer,
+  Schema,
+  Semaphore,
+} from "effect";
+import { SecureRandom } from "effect/crypto";
+import { SqlClient, SqlSchema } from "effect/sql";
+import type { Statement } from "effect/sql";
+
+import { Blobs } from "./blobs.ts";
+
+export const lifetime = Duration.days(14);
+
+export interface Addition {
+  readonly uploadId: UploadId;
+  readonly target: UploadTarget;
+  readonly kind: ItemKind;
+  readonly url: string | null;
+  readonly fileName: string;
+  readonly mediaType: string;
+  readonly size: number;
+  readonly sha256: Sha256;
+  readonly device: string;
+  readonly addedBy: Sender;
+  readonly kept: boolean;
+}
+
+export interface ItemChanges {
+  readonly kept?: boolean;
+  readonly alias?: Alias | null;
+}
+
+const ItemRow = Schema.Struct({
+  alias: Schema.NullOr(Alias),
+  createdAt: EpochMillis,
+  id: ItemId,
+  kept: Schema.BooleanFromBit,
+  kind: ItemKind,
+  updatedAt: EpochMillis,
+  url: Schema.NullOr(Schema.String),
+});
+
+const VersionRow = Schema.Struct({ ...Version.fields, itemId: ItemId });
+
+const StoredFile = Schema.Struct({
+  fileName: Schema.String,
+  mediaType: Schema.String,
+  sha256: Sha256,
+  size: Schema.Int,
+});
+
+export type StoredFile = typeof StoredFile.Type;
+
+export const Target = UploadTarget.pipe(Schema.toTaggedUnion("_tag"));
+
+const noItem = new NotFound({ what: "item" });
+
+const noFile = new NotFound({ what: "file" });
+
+const checkAlias = (alias: Alias) =>
+  reservedAliases.has(alias)
+    ? new Refused({ reason: `The name "${alias}" is reserved.` })
+    : Effect.void;
+
+const make = Effect.gen(function* make() {
+  const sql = yield* SqlClient.SqlClient;
+  const blobs = yield* Blobs;
+  const random = yield* SecureRandom.SecureRandom;
+  const changes = yield* Semaphore.make(1);
+
+  const itemRows = SqlSchema.findAll({
+    Request: Schema.Void,
+    Result: ItemRow,
+    execute: () => sql`SELECT * FROM items ORDER BY updatedAt DESC, rowid DESC`,
+  });
+
+  const itemRow = SqlSchema.findAll({
+    Request: ItemId,
+    Result: ItemRow,
+    execute: (id) => sql`SELECT * FROM items WHERE id = ${id}`,
+  });
+
+  const versionColumns = sql`itemId, number, sha256, size, fileName, mediaType,
+    device AS "from", addedBy, createdAt, expiresAt,
+    'none' AS thumbnail, NULL AS pageCount`;
+
+  const versionRows = SqlSchema.findAll({
+    Request: Schema.Void,
+    Result: VersionRow,
+    execute: () =>
+      sql`SELECT ${versionColumns} FROM versions ORDER BY number DESC`,
+  });
+
+  const versionRowsOf = SqlSchema.findAll({
+    Request: ItemId,
+    Result: VersionRow,
+    execute: (id) =>
+      sql`SELECT ${versionColumns} FROM versions WHERE itemId = ${id} ORDER BY number DESC`,
+  });
+
+  const assemble = (
+    rows: readonly (typeof ItemRow.Type)[],
+    versions: readonly (typeof VersionRow.Type)[]
+  ): readonly Item[] => {
+    const byItem = Array.groupBy(versions, ({ itemId }) => itemId);
+
+    return rows.flatMap((row) => {
+      const own = (byItem[row.id] ?? []).map(
+        ({ itemId: _, ...version }) => new Version(version)
+      );
+
+      return Array.isReadonlyArrayNonEmpty(own)
+        ? [new Item({ ...row, name: own[0].fileName, versions: own })]
+        : [];
+    });
+  };
+
+  const all = Effect.gen(function* all() {
+    return assemble(yield* itemRows(), yield* versionRows());
+  }).pipe(Effect.orDie, Effect.withSpan("Items.all"));
+
+  const get = Effect.fn("Items.get")(function* get(id: ItemId) {
+    const [item] = assemble(
+      yield* itemRow(id).pipe(Effect.orDie),
+      yield* versionRowsOf(id).pipe(Effect.orDie)
+    );
+
+    return item ?? (yield* noItem);
+  });
+
+  const revision = SqlSchema.findOne({
+    Request: Schema.Void,
+    Result: Schema.Struct({ value: Schema.Int }),
+    execute: () => sql`SELECT value FROM revision`,
+  })().pipe(
+    Effect.map(({ value }) => value),
+    Effect.orDie
+  );
+
+  const bumpRevision = sql`UPDATE revision SET value = value + 1`;
+
+  const idWithAlias = Effect.fnUntraced(function* idWithAlias(alias: Alias) {
+    const [row] = yield* sql<{
+      readonly id: ItemId;
+    }>`SELECT id FROM items WHERE alias = ${alias}`.pipe(Effect.orDie);
+
+    return row?.id ?? null;
+  });
+
+  const resolveTarget = Effect.fn("Items.resolveTarget")(
+    function* resolveTarget(target: UploadTarget) {
+      const id = yield* Target.match(target, {
+        Alias: ({ alias }) =>
+          checkAlias(alias).pipe(Effect.andThen(idWithAlias(alias))),
+        Item: (item) => Effect.succeed(item.id),
+        NewItem: () => Effect.succeed(null),
+      });
+
+      if (id === null) {
+        return null;
+      }
+
+      const item = yield* get(id);
+
+      return item.kind === "link"
+        ? yield* new Refused({ reason: "A link can't have more versions." })
+        : item;
+    }
+  );
+
+  const setKept = Effect.fnUntraced(function* setKept(
+    id: ItemId,
+    kept: boolean
+  ) {
+    const now = yield* Clock.currentTimeMillis;
+    const expiresAt = kept ? null : now + Duration.toMillis(lifetime);
+    yield* sql`UPDATE items SET kept = ${kept ? 1 : 0} WHERE id = ${id}`;
+    yield* sql`UPDATE versions SET expiresAt = ${expiresAt} WHERE itemId = ${id}`;
+  });
+
+  const takeNumber = SqlSchema.findNonEmpty({
+    Request: Schema.Struct({ id: ItemId, now: EpochMillis }),
+    Result: Schema.Struct({ number: Schema.Int }),
+    execute: ({ id, now }) =>
+      sql`UPDATE items SET nextNumber = nextNumber + 1, updatedAt = ${now}
+        WHERE id = ${id} RETURNING nextNumber - 1 AS number`,
+  });
+
+  const insertVersion = Effect.fnUntraced(function* insertVersion(
+    existing: Item | null,
+    addition: Addition
+  ) {
+    const now = yield* Clock.currentTimeMillis;
+    const id = existing?.id ?? ItemId.make(yield* random.uuidV4());
+    const kept = existing?.kept === true || addition.kept;
+
+    if (existing === null) {
+      yield* sql`INSERT INTO items ${sql.insert({
+        alias: Target.guards.Alias(addition.target)
+          ? addition.target.alias
+          : null,
+        createdAt: now,
+        id,
+        kept: kept ? 1 : 0,
+        kind: addition.kind,
+        nextNumber: 1,
+        updatedAt: now,
+        url: addition.url,
+      })}`;
+    }
+
+    const [taken] = yield* takeNumber({ id, now });
+
+    yield* sql`INSERT INTO versions ${sql.insert({
+      ...taken,
+      addedBy: addition.addedBy,
+      createdAt: now,
+      device: addition.device,
+      expiresAt: kept ? null : now + Duration.toMillis(lifetime),
+      fileName: addition.fileName,
+      itemId: id,
+      mediaType: addition.mediaType,
+      sha256: addition.sha256,
+      size: addition.size,
+    })}`;
+
+    return id;
+  });
+
+  const add = Effect.fn("Items.add")(
+    function* add(addition: Addition) {
+      const existing = yield* resolveTarget(addition.target);
+      yield* blobs.place(addition.uploadId, addition.sha256);
+
+      const id = yield* Effect.gen(function* record() {
+        const unchanged = existing?.versions[0].sha256 === addition.sha256;
+
+        const itemId =
+          existing !== null && unchanged
+            ? existing.id
+            : yield* insertVersion(existing, addition);
+
+        const newlyKept = existing !== null && !existing.kept && addition.kept;
+
+        if (newlyKept) {
+          yield* setKept(itemId, true);
+        }
+
+        if (!unchanged || newlyKept) {
+          yield* bumpRevision;
+        }
+
+        yield* sql`UPDATE uploads SET itemId = ${itemId} WHERE id = ${addition.uploadId}`;
+
+        return itemId;
+      }).pipe(sql.withTransaction, Effect.orDie);
+
+      return yield* get(id);
+    },
+    Effect.uninterruptible,
+    changes.withPermits(1)
+  );
+
+  const update = Effect.fn("Items.update")(
+    function* update(id: ItemId, { alias, kept }: ItemChanges) {
+      const item = yield* get(id);
+
+      if (alias !== undefined && alias !== null) {
+        yield* checkAlias(alias);
+        const owner = yield* idWithAlias(alias);
+
+        if (owner !== null && owner !== id) {
+          return yield* new AliasTaken({ alias });
+        }
+      }
+
+      yield* Effect.gen(function* record() {
+        if (alias !== undefined) {
+          yield* sql`UPDATE items SET alias = ${alias} WHERE id = ${id}`;
+        }
+
+        if (kept !== undefined && kept !== item.kept) {
+          yield* setKept(id, kept);
+        }
+
+        yield* bumpRevision;
+      }).pipe(sql.withTransaction, Effect.orDie);
+
+      return yield* get(id);
+    },
+    Effect.uninterruptible,
+    changes.withPermits(1)
+  );
+
+  const removeWhere = Effect.fnUntraced(
+    function* removeWhere(condition: Statement.Fragment) {
+      const removed = yield* sql<{
+        readonly sha256: string;
+      }>`SELECT DISTINCT sha256 FROM versions WHERE ${condition}`;
+
+      if (removed.length === 0) {
+        return false;
+      }
+
+      yield* Effect.gen(function* record() {
+        yield* sql`DELETE FROM versions WHERE ${condition}`;
+        yield* sql`DELETE FROM items WHERE id NOT IN (SELECT itemId FROM versions)`;
+        yield* bumpRevision;
+      }).pipe(sql.withTransaction);
+
+      for (const { sha256 } of removed) {
+        const users =
+          yield* sql`SELECT 1 FROM versions WHERE sha256 = ${sha256} LIMIT 1`;
+
+        if (users.length === 0) {
+          yield* blobs.remove(sha256);
+        }
+      }
+
+      return true;
+    },
+    Effect.orDie,
+    Effect.uninterruptible,
+    changes.withPermits(1)
+  );
+
+  const remove = Effect.fn("Items.remove")((id: ItemId) =>
+    removeWhere(sql`itemId = ${id}`).pipe(
+      Effect.filterOrFail(
+        (removed) => removed,
+        () => noItem
+      ),
+      Effect.asVoid
+    )
+  );
+
+  const removeVersion = Effect.fn("Items.removeVersion")(
+    (id: ItemId, number: number) =>
+      removeWhere(sql`itemId = ${id} AND number = ${number}`).pipe(
+        Effect.filterOrFail(
+          (removed) => removed,
+          () => new NotFound({ what: "version" })
+        ),
+        Effect.asVoid
+      )
+  );
+
+  const removeExpired = Effect.gen(function* removeExpired() {
+    const now = yield* Clock.currentTimeMillis;
+    yield* removeWhere(sql`expiresAt <= ${now}`);
+  }).pipe(Effect.withSpan("Items.removeExpired"));
+
+  const removeUnusedBlobs = Effect.gen(function* removeUnusedBlobs() {
+    const rows = yield* sql<{
+      readonly sha256: string;
+    }>`SELECT DISTINCT sha256 FROM versions`;
+
+    const used = new Set(rows.map(({ sha256 }) => sha256));
+
+    for (const sha256 of yield* blobs.stored) {
+      if (!used.has(sha256)) {
+        yield* blobs.remove(sha256);
+      }
+    }
+  }).pipe(
+    Effect.orDie,
+    changes.withPermits(1),
+    Effect.withSpan("Items.removeUnusedBlobs")
+  );
+
+  const filesWithPrefix = SqlSchema.findAll({
+    Request: Schema.Struct({ name: Schema.String, prefix: Schema.String }),
+    Result: StoredFile,
+    execute: ({ name, prefix }) =>
+      sql`SELECT sha256, size, fileName, mediaType FROM versions
+        WHERE sha256 >= ${prefix} AND sha256 < ${`${prefix}g`}
+        ORDER BY fileName = ${name} DESC, createdAt DESC`,
+  });
+
+  const findFile = Effect.fn("Items.findFile")(function* findFile(
+    prefix: string,
+    name: string
+  ) {
+    const files = yield* filesWithPrefix({ name, prefix }).pipe(Effect.orDie);
+    const [file] = files;
+
+    return file !== undefined &&
+      files.every(({ sha256 }) => sha256 === file.sha256)
+      ? file
+      : yield* noFile;
+  });
+
+  const newestFile = Effect.fn("Items.newestFile")(function* newestFile(
+    alias: Alias
+  ) {
+    const id = yield* idWithAlias(alias);
+
+    if (id === null) {
+      return yield* noFile;
+    }
+
+    const { versions } = yield* get(id);
+
+    return versions[0];
+  });
+
+  return {
+    add,
+    all,
+    findFile,
+    get,
+    newestFile,
+    remove,
+    removeExpired,
+    removeUnusedBlobs,
+    removeVersion,
+    resolveTarget,
+    revision,
+    update,
+  };
+});
+
+export class Items extends Context.Service<
+  Items,
+  Effect.Success<typeof make>
+>()("@carryall/server/items") {
+  static readonly layer = Layer.effect(Items, make);
+}
