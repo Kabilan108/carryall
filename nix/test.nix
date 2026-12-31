@@ -21,6 +21,7 @@
         pkgs.jq
         pkgs.ghostscript
         pkgs.imagemagick
+        pkgs.python3
       ];
 
       virtualisation.memorySize = 4096;
@@ -49,6 +50,13 @@
 
     machine.succeed("curl -sf http://localhost:8347/ | grep -q '<title>Carryall'")
     machine.fail("curl -sf -H 'Host: elsewhere.example' http://localhost:8347/")
+
+    machine.succeed("systemd-run --unit other python3 -m http.server 9000 --bind 127.0.0.1")
+    machine.wait_for_open_port(9000)
+    machine.succeed("curl -sf http://127.0.0.1:9000/")
+    machine.fail("runuser -u carryall -- curl -sf --max-time 5 http://127.0.0.1:9000/")
+    inside = "nsenter -t $(systemctl show -P MainPID carryall) -m "
+    machine.fail(inside + "ls /nix/var/nix/daemon-socket/socket")
 
     machine.succeed("systemctl restart carryall.service")
     machine.wait_for_open_port(8347)

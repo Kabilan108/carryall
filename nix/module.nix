@@ -6,6 +6,11 @@
 }:
 let
   cfg = config.services.carryall;
+  rule = "OUTPUT -o lo -p tcp --syn -m owner --uid-owner carryall -j REJECT";
+  removeRule = ''
+    iptables -w -D ${rule} 2>/dev/null || true
+    ip6tables -w -D ${rule} 2>/dev/null || true
+  '';
 in
 {
   options.services.carryall = {
@@ -49,6 +54,15 @@ in
     };
     users.groups.carryall = { };
 
+    networking.firewall = {
+      extraCommands = ''
+        ${removeRule}
+        iptables -w -I ${rule}
+        ip6tables -w -I ${rule}
+      '';
+      extraStopCommands = removeRule;
+    };
+
     systemd.tmpfiles.rules = [ "d ${cfg.dataDir} 0700 carryall carryall -" ];
 
     systemd.services.carryall = {
@@ -82,6 +96,14 @@ in
         ProtectSystem = "strict";
         ProtectHome = true;
         ReadWritePaths = [ cfg.dataDir ];
+        InaccessiblePaths = [
+          "-/nix/var/nix/daemon-socket"
+          "-/run/dbus"
+          "-/run/nscd"
+        ];
+        ProtectProc = "invisible";
+        ProcSubset = "pid";
+        SystemCallFilter = "@system-service";
         PrivateTmp = true;
         PrivateDevices = true;
         ProtectClock = true;
