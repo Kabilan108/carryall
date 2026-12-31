@@ -52,6 +52,8 @@ interface Outcome {
 
 const abandonedAfter = Duration.hours(24);
 
+const touchEvery = Duration.hours(1);
+
 const batchBytes = 4 * 1024 * 1024;
 
 const longestFileName = 255;
@@ -132,7 +134,7 @@ const make = Effect.gen(function* make() {
 
   const discard = Effect.fnUntraced(function* discard(id: UploadId) {
     yield* sql`DELETE FROM uploads WHERE id = ${id}`;
-    yield* fs.remove(blobs.uploadPath(id), { force: true });
+    yield* blobs.removeUpload(id);
     writers.delete(id);
   }, Effect.orDie);
 
@@ -166,18 +168,17 @@ const make = Effect.gen(function* make() {
     });
   });
 
-  const checkSpace = Effect.fnUntraced(function* checkSpace(size: number) {
-    const freeBytes = yield* blobs.freeBytes;
+  const space = Effect.gen(function* space() {
     let reserved = 0;
 
     for (const row of yield* openRows().pipe(Effect.orDie)) {
       reserved += row.size - (yield* storedBytes(row.id));
     }
 
-    yield* freeBytes - reserved - size < minFreeBytes
-      ? new DriveFull({ freeBytes })
-      : Effect.void;
-  });
+    const freeBytes = yield* blobs.freeBytes;
+
+    return { available: freeBytes - reserved - minFreeBytes, freeBytes };
+  }).pipe(Effect.withSpan("Uploads.space"));
 
   const create = Effect.fn("Uploads.create")(function* create(
     payload: CreateUpload,
@@ -194,7 +195,11 @@ const make = Effect.gen(function* make() {
     }
 
     yield* items.resolveTarget(payload.target);
-    yield* checkSpace(payload.size);
+    const { available, freeBytes } = yield* space;
+
+    if (payload.size > available) {
+      return yield* new DriveFull({ freeBytes });
+    }
 
     const id = UploadId.make(yield* random.uuidV4());
 
@@ -226,11 +231,13 @@ const make = Effect.gen(function* make() {
     function* receive(
       writer: Writer,
       turn: number,
-      path: string,
+      id: UploadId,
       body: ReadableStream<Uint8Array>,
       room: number
     ) {
-      const file = yield* fs.open(path, { flag: "a" });
+      yield* touch(id);
+      let touchedAt = yield* Clock.currentTimeMillis;
+      const file = yield* fs.open(blobs.uploadPath(id), { flag: "a" });
       const reader = body.getReader();
       const batch = new Uint8Array(Math.min(batchBytes, room));
       let filled = 0;
@@ -267,6 +274,13 @@ const make = Effect.gen(function* make() {
           outcome.ending = "oversize";
           yield* cancel;
           break;
+        }
+
+        const now = yield* Clock.currentTimeMillis;
+
+        if (now - touchedAt >= Duration.toMillis(touchEvery)) {
+          yield* touch(id);
+          touchedAt = now;
         }
 
         let taken = 0;
@@ -323,12 +337,14 @@ const make = Effect.gen(function* make() {
           return before;
         }
 
-        const path = blobs.uploadPath(id);
-        const ending = yield* receive(writer, turn, path, request.body, room);
-        yield* touch(id);
+        const ending = yield* receive(writer, turn, id, request.body, room);
+
+        if (ending !== "displaced") {
+          yield* touch(id);
+        }
 
         if (ending === "oversize") {
-          yield* fs.truncate(path, offset).pipe(Effect.orDie);
+          yield* fs.truncate(blobs.uploadPath(id), offset).pipe(Effect.orDie);
 
           return yield* tooLong;
         }
@@ -409,7 +425,9 @@ const make = Effect.gen(function* make() {
       .add({
         addedBy: payload.addedBy,
         device,
-        fileName: `${url.host}${url.pathname}${url.search}`.replace(/\/$/u, ""),
+        fileName: `${url.host}${url.pathname}${url.search}`
+          .replace(/\/$/u, "")
+          .slice(0, longestFileName),
         kept: payload.kept,
         kind: "link",
         mediaType: "text/plain",
@@ -424,14 +442,28 @@ const make = Effect.gen(function* make() {
 
   const removeAbandoned = Effect.gen(function* removeAbandoned() {
     const now = yield* Clock.currentTimeMillis;
+    const abandoned = sql`touchedAt <= ${now - Duration.toMillis(abandonedAfter)}`;
 
-    const rows = yield* sql<{ readonly id: UploadId }>`SELECT id FROM uploads
-      WHERE touchedAt <= ${now - Duration.toMillis(abandonedAfter)}`.pipe(
-      Effect.orDie
-    );
+    const rows = yield* sql<{
+      readonly id: UploadId;
+    }>`SELECT id FROM uploads WHERE ${abandoned}`.pipe(Effect.orDie);
 
     for (const { id } of rows) {
-      yield* cancel(id).pipe(Effect.ignore);
+      const isAbandoned =
+        sql`SELECT 1 FROM uploads WHERE id = ${id} AND ${abandoned}`.pipe(
+          Effect.map(({ length }) => length > 0),
+          Effect.orDie
+        );
+
+      if (yield* isAbandoned) {
+        yield* takeOver(id)(() =>
+          Effect.gen(function* discardAbandoned() {
+            if (yield* isAbandoned) {
+              yield* discard(id);
+            }
+          })
+        ).pipe(Effect.ignore);
+      }
     }
   }).pipe(Effect.withSpan("Uploads.removeAbandoned"));
 
@@ -454,6 +486,7 @@ const make = Effect.gen(function* make() {
     get,
     removeAbandoned,
     removeStrays,
+    space,
   };
 });
 

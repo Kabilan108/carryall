@@ -268,10 +268,13 @@ const make = Effect.gen(function* make() {
           yield* bumpRevision;
         }
 
-        yield* sql`UPDATE uploads SET itemId = ${itemId} WHERE id = ${addition.uploadId}`;
+        const now = yield* Clock.currentTimeMillis;
+        yield* sql`UPDATE uploads SET itemId = ${itemId}, touchedAt = ${now} WHERE id = ${addition.uploadId}`;
 
         return itemId;
       }).pipe(sql.withTransaction, Effect.orDie);
+
+      yield* blobs.removeUpload(addition.uploadId);
 
       return yield* get(id);
     },
@@ -409,18 +412,20 @@ const make = Effect.gen(function* make() {
   });
 
   const newestFile = Effect.fn("Items.newestFile")(function* newestFile(
-    alias: Alias
+    id: ItemId
   ) {
-    const id = yield* idWithAlias(alias);
-
-    if (id === null) {
-      return yield* noFile;
-    }
-
     const { versions } = yield* get(id);
 
     return versions[0];
   });
+
+  const newestFileWithAlias = Effect.fn("Items.newestFileWithAlias")(
+    function* newestFileWithAlias(alias: Alias) {
+      const id = yield* idWithAlias(alias);
+
+      return id === null ? yield* noFile : yield* newestFile(id);
+    }
+  );
 
   return {
     add,
@@ -428,6 +433,7 @@ const make = Effect.gen(function* make() {
     findFile,
     get,
     newestFile,
+    newestFileWithAlias,
     remove,
     removeExpired,
     removeUnusedBlobs,

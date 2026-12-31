@@ -1,3 +1,5 @@
+import { Database } from "bun:sqlite";
+
 import { Carryall } from "@carryall/client/api";
 import { Alias, Sha256 } from "@carryall/contracts/domain";
 import type {
@@ -8,13 +10,21 @@ import type {
 import { Refused } from "@carryall/contracts/errors";
 import { uploadContentPath } from "@carryall/contracts/routes";
 import { BunServices } from "@effect/platform-bun";
-import { ConfigProvider, Context, Effect, FileSystem, Layer } from "effect";
+import {
+  Clock,
+  ConfigProvider,
+  Context,
+  Effect,
+  FileSystem,
+  Layer,
+} from "effect";
 import {
   FetchHttpClient,
   HttpClient,
   HttpClientRequest,
   HttpServer,
 } from "effect/http";
+import { TestClock } from "effect/testing";
 
 import { Tailscale } from "../src/callers.ts";
 import { Target } from "../src/items.ts";
@@ -47,10 +57,10 @@ export const TestPlatform = Layer.mergeAll(
   )
 );
 
-export const startServer = Effect.fnUntraced(function* startServer(
+export const settingsFor = (
   data: string,
   env: Readonly<Record<string, string>> = {}
-) {
+) => {
   const parsed = Settings.layer.pipe(
     Layer.provide(
       ConfigProvider.layer(
@@ -67,13 +77,18 @@ export const startServer = Effect.fnUntraced(function* startServer(
     )
   );
 
-  const settings = Layer.effect(
+  return Layer.effect(
     Settings,
     Settings.pipe(Effect.map((values) => ({ ...values, port: 0 })))
   ).pipe(Layer.provide(parsed));
+};
 
+export const startServer = Effect.fnUntraced(function* startServer(
+  data: string,
+  env?: Readonly<Record<string, string>>
+) {
   const context = yield* Layer.build(
-    Server.pipe(Layer.provide([settings, FakeTailscale]))
+    Server.pipe(Layer.provide([settingsFor(data, env), FakeTailscale]))
   );
 
   const url = HttpServer.formatAddress(
@@ -215,6 +230,11 @@ export const eventually = <A, E, R>(
     )
   );
 
+export const afterHours = <A, E, R>(
+  check: Effect.Effect<A, E, R>,
+  accept: (value: A) => boolean
+) => eventually(TestClock.adjust("1 hour").pipe(Effect.andThen(check)), accept);
+
 const memoryFolder = "/dev/shm";
 
 export const temporaryFolder = Effect.gen(function* temporaryFolder() {
@@ -232,3 +252,29 @@ export const filesIn = (folder: string) =>
 
 export const sha256 = (text: string) =>
   Sha256.make(new Bun.CryptoHasher("sha256").update(text).digest("hex"));
+
+export const inDatabase = <A>(folder: string, use: (database: Database) => A) =>
+  Effect.acquireUseRelease(
+    Effect.sync(() => new Database(`${folder}/carryall.db`)),
+    (database) => Effect.sync(() => use(database)),
+    (database) =>
+      Effect.sync(() => {
+        database.close();
+      })
+  );
+
+export const untilTouched = Effect.fnUntraced(function* untilTouched(
+  folder: string,
+  id: UploadId
+) {
+  const now = yield* Clock.currentTimeMillis;
+
+  yield* eventually(
+    inDatabase(folder, (database) =>
+      database
+        .query("SELECT 1 FROM uploads WHERE id = ? AND touchedAt = ?")
+        .get(id, now)
+    ),
+    (row) => row !== null
+  );
+});

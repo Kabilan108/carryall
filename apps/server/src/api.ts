@@ -4,11 +4,9 @@ import { Effect, Layer } from "effect";
 import { HttpApiBuilder } from "effect/http-api";
 
 import { version } from "../package.json";
-import { Blobs } from "./blobs.ts";
 import { Caller } from "./guard.ts";
 import { Items } from "./items.ts";
 import { Search } from "./search.ts";
-import { Settings } from "./settings.ts";
 import { Uploads } from "./uploads.ts";
 
 const ItemHandlers = HttpApiBuilder.group(
@@ -61,17 +59,16 @@ const SystemHandlers = HttpApiBuilder.group(
   CarryallApi,
   "system",
   Effect.fnUntraced(function* handleSystem(handlers) {
-    const blobs = yield* Blobs;
     const search = yield* Search;
-    const { minFreeBytes } = yield* Settings;
+    const uploads = yield* Uploads;
 
     return handlers.handleAll({
       search: ({ query }) => search.find(query.q),
       status: Effect.fnUntraced(function* status() {
-        const freeBytes = yield* blobs.freeBytes;
+        const { available, freeBytes } = yield* uploads.space;
 
         return new Status({
-          acceptingUploads: freeBytes > minFreeBytes,
+          acceptingUploads: available > 0,
           device: yield* Caller,
           freeBytes,
           version,

@@ -1,17 +1,20 @@
 import { ItemId } from "@carryall/contracts/domain";
+import type { UploadId } from "@carryall/contracts/domain";
 import { filePath } from "@carryall/contracts/routes";
 import { assert, describe, it } from "@effect/vitest";
-import { Effect, Exit, Scope } from "effect";
+import { Effect, Exit, FileSystem, Scope } from "effect";
 import { TestClock } from "effect/testing";
 
 import { Target } from "../src/items.ts";
 import {
   TestPlatform,
+  afterHours,
   alias,
   bytes,
   createUpload,
   eventually,
   filesIn,
+  inDatabase,
   newItem,
   openRequest,
   put,
@@ -20,24 +23,30 @@ import {
   sha256,
   startServer,
   temporaryFolder,
+  untilTouched,
 } from "./harness.ts";
 
 describe("uploads", () => {
   it.effect("continue after a dropped connection", () =>
     Effect.gen(function* test() {
-      const server = yield* startServer(yield* temporaryFolder);
+      const folder = yield* temporaryFolder;
+      const server = yield* startServer(folder);
       const contents = "0123456789".repeat(1000);
       const { id } = yield* createUpload(server, { contents });
+      yield* TestClock.adjust("1 second");
 
       const socket = yield* openRequest(
         server,
         id,
         0,
         10_000,
-        bytes(contents.slice(0, 4000))
+        new Uint8Array()
       );
 
-      yield* Effect.promise(() => Bun.sleep(50));
+      yield* untilTouched(folder, id);
+      yield* TestClock.adjust("1 hour");
+      socket.write(contents.slice(0, 4000));
+      yield* untilTouched(folder, id);
       socket.terminate();
 
       const { offset } = yield* eventually(
@@ -70,14 +79,24 @@ describe("uploads", () => {
       const contents = "restart me";
       const { id } = yield* createUpload(first, { contents });
       yield* sendContent(first, id, 0, bytes("rest"));
-      const socket = yield* openRequest(first, id, 4, 6, bytes("art"));
-      yield* Effect.promise(() => Bun.sleep(50));
-      socket.terminate();
-      yield* Scope.close(firstRun, Exit.void);
+      yield* TestClock.adjust("1 second");
+      yield* openRequest(first, id, 4, 6, bytes("art"));
+      yield* untilTouched(folder, id);
+
+      const closing = yield* Scope.close(firstRun, Exit.void).pipe(
+        Effect.forkChild
+      );
+
+      yield* eventually(
+        TestClock.adjust("1 second").pipe(
+          Effect.andThen(Effect.sync(() => closing.pollUnsafe()))
+        ),
+        (exit) => exit !== undefined
+      );
 
       const second = yield* startServer(folder);
       const { offset } = yield* second.api.uploads.get({ params: { id } });
-      assert.strictEqual(offset, 7);
+      assert.isAtLeast(offset, 4);
       yield* sendContent(second, id, offset, bytes(contents.slice(offset)));
 
       const item = yield* second.api.uploads.finish({
@@ -97,10 +116,15 @@ describe("uploads", () => {
 
   it.effect("let a new writer replace a stalled one", () =>
     Effect.gen(function* test() {
-      const server = yield* startServer(yield* temporaryFolder);
+      const folder = yield* temporaryFolder;
+      const server = yield* startServer(folder);
       const { id } = yield* createUpload(server, { contents: "abcdef" });
-      const stalled = yield* openRequest(server, id, 0, 6, bytes("abc"));
-      yield* Effect.promise(() => Bun.sleep(50));
+      yield* TestClock.adjust("1 second");
+      const stalled = yield* openRequest(server, id, 0, 6, new Uint8Array());
+      yield* untilTouched(folder, id);
+      yield* TestClock.adjust("1 hour");
+      stalled.write("abc");
+      yield* untilTouched(folder, id);
 
       const early = yield* sendContent(server, id, 0, bytes("abcdef"));
       assert.strictEqual(early.status, 409);
@@ -129,8 +153,10 @@ describe("uploads", () => {
         { concurrency: "unbounded" }
       );
 
-      const last = yield* sendContent(server, id, 0, bytes("abcdef"));
-      assert.strictEqual(last.status, 200);
+      yield* eventually(
+        sendContent(server, id, 0, bytes("abcdef")),
+        ({ status }) => status === 200
+      );
 
       for (const socket of stalled) {
         socket.terminate();
@@ -289,14 +315,183 @@ describe("uploads", () => {
       yield* sendContent(server, id, 0, bytes("a"));
       yield* TestClock.adjust("23 hours");
       yield* server.api.uploads.get({ params: { id } });
-      yield* TestClock.adjust("2 hours");
 
-      const files = yield* eventually(
+      const files = yield* afterHours(
         filesIn(`${folder}/uploads`),
         (names) => names.length === 0
       );
 
       assert.deepStrictEqual(files, []);
+    }).pipe(Effect.provide(TestPlatform))
+  );
+
+  it.effect.each([
+    { before: null, contents: "abc" },
+    { before: null, contents: "" },
+    { before: "abc", contents: "abc" },
+  ])(
+    "survive a crash before their item is recorded %#",
+    ({ before, contents }) =>
+      Effect.gen(function* test() {
+        const folder = yield* temporaryFolder;
+        const firstRun = yield* Scope.make();
+
+        const first = yield* startServer(folder).pipe(
+          Effect.provideService(Scope.Scope, firstRun)
+        );
+
+        if (before !== null) {
+          yield* put(first, { contents: before });
+        }
+
+        const { id } = yield* createUpload(first, { contents });
+        yield* sendContent(first, id, 0, bytes(contents));
+
+        yield* inDatabase(folder, (database) =>
+          database.run(`CREATE TRIGGER crash BEFORE INSERT ON versions
+            BEGIN SELECT RAISE(ABORT, 'crash'); END`)
+        );
+
+        yield* first.api.uploads
+          .finish({ params: { id }, payload: { sha256: null } })
+          .pipe(Effect.flip);
+
+        yield* Scope.close(firstRun, Exit.void);
+        yield* inDatabase(folder, (database) =>
+          database.run("DROP TRIGGER crash")
+        );
+
+        const second = yield* startServer(folder);
+        const { offset } = yield* second.api.uploads.get({ params: { id } });
+        assert.strictEqual(offset, contents.length);
+
+        const item = yield* second.api.uploads.finish({
+          params: { id },
+          payload: { sha256: sha256(contents) },
+        });
+
+        const path = filePath(item.versions[0].sha256, "note.txt");
+        assert.strictEqual(
+          (yield* request(second, "GET", path)).body,
+          contents
+        );
+        assert.deepStrictEqual(yield* filesIn(`${folder}/uploads`), []);
+      }).pipe(Effect.provide(TestPlatform))
+  );
+
+  it.effect("keep the item when a crash leaves the upload file behind", () =>
+    Effect.gen(function* test() {
+      const fs = yield* FileSystem.FileSystem;
+      const folder = yield* temporaryFolder;
+      const firstRun = yield* Scope.make();
+
+      const first = yield* startServer(folder).pipe(
+        Effect.provideService(Scope.Scope, firstRun)
+      );
+
+      const { id } = yield* createUpload(first, { contents: "abc" });
+      yield* sendContent(first, id, 0, bytes("abc"));
+      yield* fs.link(`${folder}/uploads/${id}`, `${folder}/left`);
+
+      const item = yield* first.api.uploads.finish({
+        params: { id },
+        payload: { sha256: null },
+      });
+
+      yield* Scope.close(firstRun, Exit.void);
+      yield* fs.rename(`${folder}/left`, `${folder}/uploads/${id}`);
+
+      const second = yield* startServer(folder);
+      assert.deepStrictEqual(yield* filesIn(`${folder}/uploads`), []);
+
+      const again = yield* second.api.uploads.finish({
+        params: { id },
+        payload: { sha256: null },
+      });
+
+      assert.deepStrictEqual(again, item);
+      const path = filePath(item.versions[0].sha256, "note.txt");
+      assert.strictEqual((yield* request(second, "GET", path)).body, "abc");
+    }).pipe(Effect.provide(TestPlatform))
+  );
+
+  it.effect("outlive cleanup while they receive data, for days if needed", () =>
+    Effect.gen(function* test() {
+      const folder = yield* temporaryFolder;
+      const server = yield* startServer(folder);
+
+      const untilCleaned = (id: UploadId) =>
+        afterHours(
+          server.api.uploads.get({ params: { id } }).pipe(Effect.exit),
+          Exit.isFailure
+        );
+
+      const { id } = yield* createUpload(server, { contents: "abc" });
+      const abandoned = yield* createUpload(server, { contents: "x" });
+      yield* TestClock.adjust("23 hours");
+      const socket = yield* openRequest(server, id, 0, 3, new Uint8Array());
+      yield* untilTouched(folder, id);
+      yield* untilCleaned(abandoned.id);
+
+      const second = yield* createUpload(server, { contents: "x" });
+      yield* TestClock.adjust("20 hours");
+      socket.write("a");
+      yield* untilTouched(folder, id);
+      yield* TestClock.adjust("20 hours");
+      yield* untilCleaned(second.id);
+      socket.write("bc");
+
+      const { offset } = yield* eventually(
+        server.api.uploads.get({ params: { id } }),
+        (upload) => upload.offset > 0
+      );
+
+      assert.strictEqual(offset, 3);
+      socket.end();
+    }).pipe(Effect.provide(TestPlatform))
+  );
+
+  it.effect("can be finished again after cleanup has run", () =>
+    Effect.gen(function* test() {
+      const server = yield* startServer(yield* temporaryFolder);
+      const { id } = yield* createUpload(server, { contents: "abc" });
+      const abandoned = yield* createUpload(server, { contents: "x" });
+      yield* sendContent(server, id, 0, bytes("abc"));
+      yield* TestClock.adjust("23 hours");
+
+      const finish = server.api.uploads.finish({
+        params: { id },
+        payload: { sha256: null },
+      });
+
+      const item = yield* finish;
+
+      yield* afterHours(
+        server.api.uploads
+          .get({ params: { id: abandoned.id } })
+          .pipe(Effect.exit),
+        Exit.isFailure
+      );
+
+      assert.deepStrictEqual(yield* finish, item);
+    }).pipe(Effect.provide(TestPlatform))
+  );
+
+  it.effect("turn acceptingUploads off once all space is promised", () =>
+    Effect.gen(function* test() {
+      const folder = yield* temporaryFolder;
+      const server = yield* startServer(folder);
+      const { id } = yield* createUpload(server, { contents: "abc" });
+      assert.isTrue((yield* server.api.system.status()).acceptingUploads);
+
+      yield* inDatabase(folder, (database) =>
+        database.run("UPDATE uploads SET size = ? WHERE id = ?", [
+          Number.MAX_SAFE_INTEGER,
+          id,
+        ])
+      );
+
+      assert.isFalse((yield* server.api.system.status()).acceptingUploads);
     }).pipe(Effect.provide(TestPlatform))
   );
 

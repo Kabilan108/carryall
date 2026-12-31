@@ -5,6 +5,7 @@ import { TestClock } from "effect/testing";
 
 import {
   TestPlatform,
+  afterHours,
   alias,
   eventually,
   filesIn,
@@ -34,9 +35,8 @@ describe("cleanup", () => {
       yield* put(server, { contents: "new", target });
       yield* TestClock.adjust("167 hours");
       assert.strictEqual((yield* listed(server)).length, 3);
-      yield* TestClock.adjust("1 hour");
 
-      const items = yield* eventually(
+      const items = yield* afterHours(
         listed(server),
         ({ length }) => length === 2
       );
@@ -55,9 +55,9 @@ describe("cleanup", () => {
       );
 
       assert.strictEqual(gone.status, 404);
-      yield* TestClock.adjust("365 days");
+      yield* TestClock.adjust("60 days");
 
-      const left = yield* eventually(
+      const left = yield* afterHours(
         listed(server),
         ({ length }) => length === 1
       );
@@ -106,7 +106,7 @@ describe("cleanup", () => {
       assert.strictEqual((yield* listed(server)).length, 1);
       yield* update(false);
       yield* TestClock.adjust("14 days");
-      yield* eventually(listed(server), ({ length }) => length === 0);
+      yield* afterHours(listed(server), ({ length }) => length === 0);
     }).pipe(Effect.provide(TestPlatform))
   );
 

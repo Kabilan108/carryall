@@ -41,6 +41,7 @@ Bodies are streamed. Nothing holds a whole file in memory.
 
 - `/f/<16 or more hex>/<any name>` serves a blob while a live version uses it. It supports `HEAD`, single ranges, `If-Range` and `ETag`. The response is immutable.
 - `/<alias>/latest` serves the newest version directly, without a redirect, uncached.
+- `/i/<item id>/latest` does the same for every item, with or without an alias.
 - Every download carries `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox; default-src 'none'` with only what inline images, media and PDFs need, and `Cross-Origin-Resource-Policy: same-origin`.
 - Images other than SVG, audio, video, PDF and plain text may open inline. Everything else is an attachment.
 

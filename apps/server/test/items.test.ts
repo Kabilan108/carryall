@@ -1,7 +1,12 @@
 import { Alias, ItemId } from "@carryall/contracts/domain";
-import { filePath, latestPath } from "@carryall/contracts/routes";
+import {
+  filePath,
+  itemPath,
+  latestPath,
+  newestPath,
+} from "@carryall/contracts/routes";
 import { assert, describe, it } from "@effect/vitest";
-import { Effect } from "effect";
+import { Effect, FileSystem } from "effect";
 import { TestClock } from "effect/testing";
 
 import { Target } from "../src/items.ts";
@@ -222,6 +227,61 @@ describe("items", () => {
       }).pipe(Effect.flip);
 
       assert.strictEqual(version._tag, "Refused");
+    }).pipe(Effect.provide(TestPlatform))
+  );
+
+  it.effect("can be links too long for a file name", () =>
+    Effect.gen(function* test() {
+      const server = yield* startServer(yield* temporaryFolder);
+      const url = `https://example.com/?q=${"a".repeat(5000)}`;
+
+      const link = yield* server.api.items.addLink({
+        payload: { addedBy: "you", kept: false, url },
+      });
+
+      assert.strictEqual(link.url, url);
+
+      const file = yield* request(
+        server,
+        "GET",
+        filePath(link.versions[0].sha256, link.name)
+      );
+
+      assert.strictEqual(file.status, 200);
+      assert.strictEqual(file.body, url);
+    }).pipe(Effect.provide(TestPlatform))
+  );
+
+  it.effect("have a newest link without an alias", () =>
+    Effect.gen(function* test() {
+      const web = yield* temporaryFolder;
+      const fs = yield* FileSystem.FileSystem;
+      yield* fs.writeFileString(`${web}/index.html`, "<main></main>");
+
+      const server = yield* startServer(yield* temporaryFolder, {
+        CARRYALL_WEB_DIR: web,
+      });
+
+      const first = yield* put(server, { contents: "one" });
+
+      yield* put(server, {
+        contents: "two",
+        target: Target.cases.Item.make({ id: first.id }),
+      });
+
+      const newest = yield* request(server, "GET", newestPath(first));
+      assert.strictEqual(newest.body, "two");
+      assert.strictEqual(newest.headers["cache-control"], "no-store");
+
+      assert.match(
+        newest.headers["content-security-policy"] ?? "",
+        /^sandbox;/u
+      );
+
+      const page = yield* request(server, "GET", itemPath(first.id));
+      assert.strictEqual(page.body, "<main></main>");
+      const missing = yield* request(server, "GET", "/i/nope/latest");
+      assert.strictEqual(missing.status, 404);
     }).pipe(Effect.provide(TestPlatform))
   );
 

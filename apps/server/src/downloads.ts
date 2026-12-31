@@ -1,4 +1,4 @@
-import { Alias } from "@carryall/contracts/domain";
+import { Alias, ItemId } from "@carryall/contracts/domain";
 import { NotFound } from "@carryall/contracts/errors";
 import { hashPrefixLength } from "@carryall/contracts/routes";
 import { Effect, Schema } from "effect";
@@ -34,7 +34,9 @@ const FileParams = Schema.Struct({
   name: Schema.String,
 });
 
-const LatestParams = Schema.Struct({ alias: Alias });
+const AliasParams = Schema.Struct({ alias: Alias });
+
+const ItemParams = Schema.Struct({ id: ItemId });
 
 const respondNotFound = HttpServerResponse.schemaJson(NotFound);
 
@@ -136,8 +138,19 @@ export const Downloads = HttpRouter.use(
       "GET",
       "/:alias/latest",
       Effect.gen(function* latestFile() {
-        const { alias } = yield* HttpRouter.schemaPathParams(LatestParams);
-        const file = yield* items.newestFile(alias);
+        const { alias } = yield* HttpRouter.schemaPathParams(AliasParams);
+        const file = yield* items.newestFileWithAlias(alias);
+
+        return yield* send(file, file.fileName, "no-store");
+      }).pipe(orMissing)
+    );
+
+    yield* router.add(
+      "GET",
+      "/i/:id/latest",
+      Effect.gen(function* latestFileOfItem() {
+        const { id } = yield* HttpRouter.schemaPathParams(ItemParams);
+        const file = yield* items.newestFile(id);
 
         return yield* send(file, file.fileName, "no-store");
       }).pipe(orMissing)

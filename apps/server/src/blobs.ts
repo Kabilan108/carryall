@@ -68,16 +68,19 @@ const make = Effect.gen(function* make() {
     const target = blobPath(sha256);
 
     if (yield* fs.exists(target)) {
-      return yield* fs.remove(uploadPath(id));
+      return;
     }
 
     const folder = path.dirname(target);
     yield* fs.makeDirectory(folder, { recursive: true });
-    yield* fs.rename(uploadPath(id), target);
+    yield* fs.link(uploadPath(id), target);
     yield* syncFolder(folder);
-
-    return yield* syncFolder(blobs);
+    yield* syncFolder(blobs);
   }, Effect.orDie);
+
+  const removeUpload = Effect.fn("Blobs.removeUpload")((id: UploadId) =>
+    fs.remove(uploadPath(id), { force: true }).pipe(Effect.orDie)
+  );
 
   const remove = Effect.fn("Blobs.remove")(function* remove(sha256: string) {
     yield* fs.remove(blobPath(sha256), { force: true });
@@ -103,6 +106,7 @@ const make = Effect.gen(function* make() {
     freeBytes,
     place,
     remove,
+    removeUpload,
     seal,
     stored,
     uploadPath,
