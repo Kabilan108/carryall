@@ -9,31 +9,53 @@ export interface Referenced {
 }
 
 const linkPattern =
-  /\/f\/(?<hash>[0-9a-f]{16,64})(?:\/|$)|\/i\/(?<id>[^/?#]+)|\/(?<alias>[^/?#]+)\/latest(?:[?#]|$)/u;
+  /^(?:https?:\/\/[^/]+)?\/(?:f\/(?<hash>[0-9a-f]{16,64})(?:\/(?<name>[^/?#]*))?|i\/(?<id>[^/?#]+)(?:\/latest)?|(?<alias>[^/?#]+)\/latest)\/?(?:[?#]|$)/u;
+
+const decodeName = (name: string): string => {
+  try {
+    return decodeURIComponent(name);
+  } catch {
+    return name;
+  }
+};
+
+const withContents = (
+  items: readonly Item[],
+  hash: string,
+  name: string
+): readonly Referenced[] => {
+  const matching = items.flatMap((item) =>
+    item.versions
+      .filter(({ sha256 }) => sha256.startsWith(hash))
+      .map((version) => ({ exact: true, item, version }))
+  );
+
+  const named = matching.filter(({ version }) => version.fileName === name);
+
+  return named.length === 0 ? matching : named;
+};
 
 export const findReferenced = (
   items: readonly Item[],
   reference: string
 ): readonly Referenced[] => {
-  const { alias, hash, id } = linkPattern.exec(reference)?.groups ?? {};
+  const link = linkPattern.exec(reference)?.groups;
 
-  if (hash !== undefined) {
-    return items.flatMap((item) => {
-      const version = item.versions
-        .toSorted((left, right) => right.number - left.number)
-        .find(({ sha256 }) => sha256.startsWith(hash));
+  const {
+    alias,
+    hash,
+    id,
+    name = "",
+  } = link ?? {
+    alias: reference,
+    id: reference,
+  };
 
-      return version === undefined ? [] : [{ exact: true, item, version }];
-    });
-  }
-
-  const key = id ?? alias ?? reference;
-
-  const item =
-    items.find((candidate) => candidate.id === key) ??
-    items.find((candidate) => candidate.alias === key);
-
-  return item === undefined
-    ? []
-    : [{ exact: false, item, version: newestVersion(item) }];
+  return hash === undefined
+    ? items.flatMap((item) =>
+        item.id === id || (item.alias !== null && item.alias === alias)
+          ? [{ exact: false, item, version: newestVersion(item) }]
+          : []
+      )
+    : withContents(items, hash, decodeName(name));
 };

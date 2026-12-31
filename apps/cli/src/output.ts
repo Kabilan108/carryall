@@ -1,6 +1,6 @@
 import { sentLabel, sizeLabel } from "@carryall/client/view/sizes";
 import type { Item, Version } from "@carryall/contracts/domain";
-import { filePath, itemPath, latestPath } from "@carryall/contracts/routes";
+import { filePath, itemPath, newestPath } from "@carryall/contracts/routes";
 import type { Schema } from "effect";
 import { Console, Effect, Stdio } from "effect";
 import { Flag, GlobalFlag } from "effect/cli";
@@ -46,7 +46,7 @@ export const describe = Effect.fnUntraced(function* describe(
     id: item.id,
     kept: item.kept,
     kind: item.kind,
-    latest: item.alias === null ? null : `${base}${latestPath(item.alias)}`,
+    latest: `${base}${newestPath(item)}`,
     link: `${base}${link}`,
     name: version.fileName,
     sha256: version.sha256,

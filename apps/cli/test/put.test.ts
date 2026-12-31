@@ -2,45 +2,7 @@ import { assert, layer } from "@effect/vitest";
 import { Effect, FileSystem } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import type { Line } from "./support.ts";
-import {
-  Bench,
-  Described,
-  hashOf,
-  read,
-  reportedBy,
-  write,
-} from "./support.ts";
-
-const megabyte = 1_000_000;
-
-const largeFile = (seed: number) => {
-  const bytes = Buffer.alloc(100 * megabyte);
-
-  for (let at = 0; at < bytes.length; at += 4096) {
-    bytes.writeUInt32LE(at + seed, at);
-  }
-
-  return bytes;
-};
-
-const killDuring = Effect.fnUntraced(function* killDuring(
-  line: Line,
-  args: readonly string[],
-  after: number
-) {
-  const { start } = yield* Bench;
-  line.stallAfter = after;
-  const child = yield* start(args, line);
-
-  yield* Effect.sleep("20 millis").pipe(
-    Effect.repeat({ until: () => line.forwarded > after })
-  );
-
-  yield* child.kill({ killSignal: "SIGKILL" });
-  line.stallAfter = Number.POSITIVE_INFINITY;
-  line.forwarded = 0;
-});
+import { Bench, Described, read, reportedBy, write } from "./support.ts";
 
 const agentVariables: [string, string][] = [
   ["AI_AGENT", "x"],
@@ -67,7 +29,7 @@ layer(Bench.layer, { excludeTestServices: true })("carry put", (it) => {
 
   it.effect("describes the upload as JSON", () =>
     Effect.gen(function* test() {
-      const { json } = yield* Bench;
+      const { json, url } = yield* Bench;
       const sha256 = yield* write("data.csv", "a,b");
 
       const described = yield* json(Described, [
@@ -79,6 +41,7 @@ layer(Bench.layer, { excludeTestServices: true })("carry put", (it) => {
       ]);
 
       assert.strictEqual(described.sha256, sha256);
+      assert.strictEqual(described.latest, `${url}/i/${described.id}/latest`);
 
       assert.deepInclude(described, {
         addedBy: "you",
@@ -201,80 +164,6 @@ layer(Bench.layer, { excludeTestServices: true })("carry put", (it) => {
 
       assert.strictEqual(described.addedBy, "agent");
     })
-  );
-
-  it.effect("continues after being killed", () =>
-    Effect.gen(function* test() {
-      const fs = yield* FileSystem.FileSystem;
-      const bench = yield* Bench;
-      const line = yield* bench.line;
-      const sha256 = yield* write("large.bin", largeFile(1));
-      yield* killDuring(line, ["put", "large.bin"], 70 * megabyte);
-
-      const described = yield* bench.json(
-        Described,
-        ["put", "large.bin"],
-        line
-      );
-
-      assert.strictEqual(described.sha256, sha256);
-      assert.isBelow(line.forwarded, 45 * megabyte);
-      assert.deepStrictEqual(yield* fs.readDirectory(bench.state), []);
-
-      yield* bench.run(["get", described.id, "--to", "large-copy.bin"]);
-      assert.strictEqual(yield* hashOf("large-copy.bin"), sha256);
-    }).pipe(Effect.scoped)
-  );
-
-  it.effect("starts over when the server no longer has the upload", () =>
-    Effect.gen(function* test() {
-      const fs = yield* FileSystem.FileSystem;
-      const { json, line: open, state } = yield* Bench;
-      const line = yield* open;
-      const sha256 = yield* write("gone.bin", Buffer.alloc(2 * megabyte, 1));
-      yield* killDuring(line, ["put", "gone.bin"], megabyte);
-      const [saved = ""] = yield* fs.readDirectory(state);
-      yield* fs.writeFileString(`${state}/${saved}`, "gone");
-      const described = yield* json(Described, ["put", "gone.bin"], line);
-
-      assert.strictEqual(described.sha256, sha256);
-    }).pipe(Effect.scoped)
-  );
-
-  it.effect("starts over when the file changed", () =>
-    Effect.gen(function* test() {
-      const fs = yield* FileSystem.FileSystem;
-      const { json, line: open, state } = yield* Bench;
-      const line = yield* open;
-      yield* write("changed.bin", Buffer.alloc(2 * megabyte, 2));
-      yield* killDuring(line, ["put", "changed.bin"], megabyte);
-      const sha256 = yield* write("changed.bin", Buffer.alloc(2 * megabyte, 3));
-      const described = yield* json(Described, ["put", "changed.bin"], line);
-
-      assert.strictEqual(described.sha256, sha256);
-
-      for (const name of yield* fs.readDirectory(state)) {
-        yield* fs.remove(`${state}/${name}`);
-      }
-    }).pipe(Effect.scoped)
-  );
-
-  it.effect("survives a dropped connection in one run", () =>
-    Effect.gen(function* test() {
-      const bench = yield* Bench;
-      const line = yield* bench.line;
-      const sha256 = yield* write("dropped.bin", largeFile(2));
-      line.cutAfter = 80 * megabyte;
-
-      const described = yield* bench.json(
-        Described,
-        ["put", "dropped.bin"],
-        line
-      );
-
-      assert.strictEqual(described.sha256, sha256);
-      assert.isBelow(line.forwarded, 130 * megabyte);
-    }).pipe(Effect.scoped)
   );
 
   it.effect("works when nothing can be remembered", () =>

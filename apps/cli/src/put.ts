@@ -1,11 +1,12 @@
 import { Carryall } from "@carryall/client/api";
 import type { SendRange } from "@carryall/client/uploader";
 import { TransferFailed, upload } from "@carryall/client/uploader";
-import { newestVersion } from "@carryall/client/view/files";
+import { newestFirst, newestVersion } from "@carryall/client/view/files";
 import type { Alias, UploadId } from "@carryall/contracts/domain";
 import { UploadTarget } from "@carryall/contracts/domain";
+import { HashMismatch } from "@carryall/contracts/errors";
 import { writeHeader } from "@carryall/contracts/routes";
-import { Config, Deferred, Effect, Fiber, Option } from "effect";
+import { Config, Effect, Fiber, Option } from "effect";
 import { HttpBody, HttpClient, HttpClientRequest } from "effect/http";
 
 import { hashFile } from "./hash.ts";
@@ -77,13 +78,15 @@ const putLink = Effect.fn("putLink")(function* putLink(options: PutOptions) {
     });
   }
 
-  return yield* items.addLink({
+  const item = yield* items.addLink({
     payload: {
       addedBy: yield* addedBy,
       kept: options.keep,
       url: options.source,
     },
   });
+
+  return { item, version: newestVersion(item) };
 });
 
 const putFile = Effect.fn("putFile")(function* putFile(options: PutOptions) {
@@ -107,9 +110,9 @@ const putFile = Effect.fn("putFile")(function* putFile(options: PutOptions) {
   } as const;
 
   const showProgress = yield* progressLine;
-  const send = yield* sender(source.path);
+  const sendRange = yield* sender(source.path);
   const hash = yield* Effect.forkChild(hashFile(source.path));
-  const started = yield* Deferred.make<UploadId>();
+  const contents = Effect.orDie(Fiber.join(hash));
 
   const saved =
     source.fingerprint === null
@@ -120,39 +123,61 @@ const putFile = Effect.fn("putFile")(function* putFile(options: PutOptions) {
           )
         );
 
-  yield* Deferred.await(started).pipe(
-    Effect.flatMap(saved.save),
-    Effect.forkChild
+  const send = (resume: UploadId | null) =>
+    upload({
+      onProgress: (sent) => {
+        showProgress(sent, size);
+      },
+      onStarted: saved.save,
+      payload,
+      resume,
+      send: sendRange,
+      sha256: contents,
+    }).pipe(Effect.tapErrorTag("HashMismatch", () => saved.forget));
+
+  const resume = Effect.fnUntraced(
+    function* resume(id: UploadId) {
+      const item = yield* send(id);
+
+      return newestVersion(item).sha256 === (yield* contents) ? item : null;
+    },
+    Effect.catchTags({
+      HashMismatch: () => Effect.succeed(null),
+      NotFound: () => Effect.succeed(null),
+    })
   );
 
-  return yield* upload({
-    onProgress: (sent) => {
-      showProgress(sent, size);
-    },
-    onStarted: (id) => {
-      Deferred.doneUnsafe(started, Effect.succeed(id));
-    },
-    payload,
-    resume: saved.id,
-    send,
-    sha256: Effect.orDie(Fiber.join(hash)),
-  }).pipe(
-    Effect.tap(saved.forget),
-    Effect.tapErrorTag("HashMismatch", () => saved.forget)
-  );
+  const resumed = saved.id === null ? null : yield* resume(saved.id);
+
+  if (resumed === null) {
+    yield* saved.forget;
+  }
+
+  const item = resumed ?? (yield* send(null));
+  yield* saved.forget;
+  const sha256 = yield* contents;
+
+  const version = newestFirst(item).find((one) => one.sha256 === sha256);
+
+  return version === undefined
+    ? yield* new HashMismatch({
+        actual: newestVersion(item).sha256,
+        expected: sha256,
+      })
+    : { item, version };
 });
 
 export const put = Effect.fn("put")(function* put(options: PutOptions) {
-  const item = yield* /^https?:\/\//iu.test(options.source)
+  const { item, version } = yield* /^https?:\/\//iu.test(options.source)
     ? putLink(options)
     : Effect.scoped(putFile(options));
 
-  const described = yield* describe(item, newestVersion(item));
+  const described = yield* describe(item, version);
 
   const lines = [
     nameAndSize(described),
     described.link,
-    ...(described.latest === null ? [] : [described.latest]),
+    ...(described.alias === null ? [] : [described.latest]),
   ];
 
   yield* print(described, lines.join("\n"));

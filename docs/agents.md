@@ -17,8 +17,8 @@ carry ls --from jacurutu
 ```
 
 - Items are deleted after 14 days. Add `--keep` only when the user asks to keep something.
-- Use `--as` for something you will send again. Its `latest` link always opens the newest version; `link` always opens this exact one.
-- If `put` is interrupted, run the same command again and it continues.
+- Use `--as` for something you will send again. In the JSON, `latest` always opens the item's newest version and `link` always opens this exact one.
+- If `put` of a file is interrupted, run the same command again and it continues, as long as the file is unchanged. Folders and stdin start over.
 - `get` checks the contents and never replaces a file unless you pass `--force`.
 - `rm` can't be undone. Delete only what you added or were asked to delete.
 

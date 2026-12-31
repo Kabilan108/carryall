@@ -7,7 +7,7 @@ import { DateTime, Effect, Option, Schema } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 
 import { get } from "./get.ts";
-import { allItems, locateOne } from "./locate.ts";
+import { allItems, locateItem, locateVersion } from "./locate.ts";
 import type { Description } from "./output.ts";
 import { describe, Json, nameAndSize, print, printable } from "./output.ts";
 import { put } from "./put.ts";
@@ -157,7 +157,7 @@ const setKept = Effect.fn("setKept")(function* setKept(
   kept: boolean
 ) {
   const { items } = yield* Carryall;
-  const { item } = yield* locateOne(given, Option.none());
+  const item = yield* locateItem(given);
 
   const updated = yield* items.update({
     params: { id: item.id },
@@ -189,21 +189,20 @@ const removeCommand = Command.make(
   Effect.fn("rm")(function* rm(options) {
     const { items } = yield* Carryall;
 
-    const { exact, item, version } = yield* locateOne(
+    const { exact, item, version } = yield* locateVersion(
       options.reference,
       options.version
     );
 
-    const onlyVersion = exact || Option.isSome(options.version);
     const name = printable(version.fileName);
 
-    yield* onlyVersion
+    yield* exact
       ? items.removeVersion({ params: { id: item.id, number: version.number } })
       : items.remove({ params: { id: item.id } });
 
     yield* print(
-      { id: item.id, version: onlyVersion ? version.number : null },
-      onlyVersion && item.versions.length > 1
+      { id: item.id, version: exact ? version.number : null },
+      exact && item.versions.length > 1
         ? `Deleted version ${version.number} of ${name}`
         : `Deleted ${name}`
     );

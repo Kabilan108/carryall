@@ -88,9 +88,10 @@ export const createTransfers = (
         const at = clock.currentTimeMillisUnsafe();
         patch(({ samples }) => ({ samples: addSample(samples, { at, sent }) }));
       },
-      onStarted: (uploadId) => {
-        patch(() => ({ uploadId }));
-      },
+      onStarted: (uploadId) =>
+        Effect.sync(() => {
+          patch(() => ({ uploadId }));
+        }),
       payload: {
         addedBy: "you",
         fileName: file.fileName,

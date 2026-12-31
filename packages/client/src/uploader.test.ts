@@ -14,7 +14,7 @@ import {
   UploadIncomplete,
 } from "@carryall/contracts/errors";
 import { assert, describe, it } from "@effect/vitest";
-import { Effect, Exit, Fiber, Layer } from "effect";
+import { Effect, Exit, Fiber, Layer, Stream } from "effect";
 import { HttpServer, HttpServerResponse } from "effect/http";
 import { HttpApiBuilder, HttpApiTest } from "effect/http-api";
 import { TestClock } from "effect/testing";
@@ -65,6 +65,7 @@ class MemoryServer {
   created = 0;
   reads = 0;
   failingReads = 0;
+  cutAnswers = 0;
   finishes: (Sha256 | null)[] = [];
   readonly corrupt: boolean;
 
@@ -126,6 +127,18 @@ class MemoryServer {
                   return yield* new UploadIncomplete({ offset, size });
                 }
 
+                if (this.cutAnswers > 0) {
+                  this.cutAnswers -= 1;
+
+                  return HttpServerResponse.stream(
+                    Stream.make('{"id":').pipe(
+                      Stream.encodeText,
+                      Stream.concat(Stream.fail("connection lost"))
+                    ),
+                    { contentType: "application/json" }
+                  );
+                }
+
                 if (this.corrupt) {
                   return yield* new HashMismatch({
                     actual: "b",
@@ -157,10 +170,12 @@ const run = Effect.fnUntraced(function* run(options: {
   const starts: number[] = [];
   const progress: number[] = [];
   const started: string[] = [];
+  let startedFirst = true;
 
   const send: SendRange = ({ end, onProgress, path, start }) =>
     Effect.suspend(() => {
       starts.push(start);
+      startedFirst &&= started.length === 1;
       const outcome = outcomes.shift() ?? options.otherwise ?? "ok";
       const target = server.uploads.get(path.split("/")[3] ?? "");
       const stores = outcome === "ok" ? end - start : outcome.stores;
@@ -188,9 +203,14 @@ const run = Effect.fnUntraced(function* run(options: {
     onProgress: (sent) => {
       progress.push(sent);
     },
-    onStarted: (id) => {
-      started.push(id);
-    },
+    onStarted: (id) =>
+      Effect.sleep("1 second").pipe(
+        Effect.andThen(
+          Effect.sync(() => {
+            started.push(id);
+          })
+        )
+      ),
     payload: {
       addedBy: "you",
       fileName: "a.bin",
@@ -208,7 +228,7 @@ const run = Effect.fnUntraced(function* run(options: {
   yield* TestClock.adjust("10 minutes");
   const exit = yield* Fiber.await(fiber);
 
-  return { exit, progress, started, starts };
+  return { exit, progress, started, startedFirst, starts };
 });
 
 describe("upload", () => {
@@ -221,6 +241,7 @@ describe("upload", () => {
       assert.deepStrictEqual(result.starts, [0, chunkBytes, chunkBytes * 2]);
       assert.deepStrictEqual(server.finishes, [sha256]);
       assert.strictEqual(result.progress[0], 0);
+      assert.isTrue(result.startedFirst);
       assert.strictEqual(result.progress.at(-1), fileSize);
     })
   );
@@ -320,6 +341,22 @@ describe("upload", () => {
       assert.deepStrictEqual(gone.started, ["new-1"]);
       assert.deepStrictEqual(resized.started, ["new-2"]);
       assert.isTrue(Exit.isSuccess(resized.exit));
+    })
+  );
+
+  it.effect("asks again when the answer to finish is cut off", () =>
+    Effect.gen(function* test() {
+      const server = new MemoryServer();
+      server.cutAnswers = 1;
+      const result = yield* run({ server });
+      const unlucky = new MemoryServer();
+      unlucky.cutAnswers = 100;
+      const never = yield* run({ server: unlucky });
+
+      assert.deepStrictEqual(result.exit, Exit.succeed(item));
+      assert.strictEqual(server.finishes.length, 2);
+      assert.isTrue(Exit.isFailure(never.exit));
+      assert.strictEqual(unlucky.finishes.length, 7);
     })
   );
 

@@ -3,8 +3,14 @@ import { filePath } from "@carryall/contracts/routes";
 import { Effect, FileSystem, Option, Path, Stream } from "effect";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
-import { locate, locateOne } from "./locate.ts";
-import { describe, nameAndSize, print, progressLine } from "./output.ts";
+import { locateFile } from "./locate.ts";
+import {
+  describe,
+  nameAndSize,
+  print,
+  printable,
+  progressLine,
+} from "./output.ts";
 import { Problem } from "./problem.ts";
 import { serverUrl } from "./server.ts";
 
@@ -27,12 +33,20 @@ const chooseTarget = Effect.fnUntraced(function* chooseTarget(
 ) {
   const fs = yield* FileSystem.FileSystem;
   const paths = yield* Path.Path;
-  const wanted = paths.resolve(Option.getOrElse(to, () => "."));
+  const given = Option.getOrElse(to, () => ".");
+  const wanted = paths.resolve(given);
 
   const isFolder = yield* fs.stat(wanted).pipe(
     Effect.map(({ type }) => type === "Directory"),
     Effect.orElseSucceed(() => false)
   );
+
+  if (!isFolder && given.endsWith("/")) {
+    return yield* new Problem({
+      code: "NotAFolder",
+      message: `There is no folder at ${given}.`,
+    });
+  }
 
   return isFolder ? paths.join(wanted, safeName(fileName)) : wanted;
 });
@@ -48,9 +62,10 @@ export const get = Effect.fn("get")(function* get(options: GetOptions) {
   const paths = yield* Path.Path;
   const client = yield* HttpClient.HttpClient;
 
-  const { item, version } = Option.isNone(options.version)
-    ? (yield* locate(options.reference)).found
-    : yield* locateOne(options.reference, options.version);
+  const { item, version } = yield* locateFile(
+    options.reference,
+    options.version
+  );
 
   const target = yield* chooseTarget(options.to, version.fileName);
 
@@ -94,21 +109,20 @@ export const get = Effect.fn("get")(function* get(options: GetOptions) {
     });
   }
 
-  if (!options.force) {
-    yield* fs
-      .writeFile(target, new Uint8Array(), { flag: "wx" })
-      .pipe(
-        Effect.catchReason("PlatformError", "AlreadyExists", () =>
-          Effect.fail(alreadyExists(target))
-        )
-      );
-  }
+  yield* options.force
+    ? fs.rename(partial, target)
+    : fs
+        .link(partial, target)
+        .pipe(
+          Effect.catchReason("PlatformError", "AlreadyExists", () =>
+            Effect.fail(alreadyExists(target))
+          )
+        );
 
-  yield* fs.rename(partial, target);
   const described = yield* describe(item, version);
 
   return yield* print(
     { ...described, path: target },
-    `${nameAndSize(described)}\n${target}`
+    `${nameAndSize(described)}\n${printable(target)}`
   );
 }, Effect.scoped);

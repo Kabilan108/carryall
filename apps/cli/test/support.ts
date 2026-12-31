@@ -58,17 +58,20 @@ const openLine = Effect.fnUntraced(function* openLine(serverPort: number) {
             port: serverPort,
           });
 
+          let stalled = false;
           const toServer = yield* upstream.writer;
           const toClient = yield* client.writer;
 
           const sending = Stream.runForEach(
             Socket.toStream(client),
             (bytes) => {
-              line.forwarded += bytes.length;
+              stalled ||= line.forwarded > line.stallAfter;
 
-              if (line.forwarded > line.stallAfter) {
-                return Effect.never;
+              if (stalled) {
+                return Effect.void;
               }
+
+              line.forwarded += bytes.length;
 
               if (line.forwarded > line.cutAfter) {
                 line.cutAfter = Number.POSITIVE_INFINITY;
@@ -118,12 +121,22 @@ const freePort = Effect.sync(() => {
   return probe.port;
 });
 
+const memoryFolder = "/dev/shm";
+
 const makeBench = Effect.gen(function* makeBench() {
   const fs = yield* FileSystem.FileSystem;
   const paths = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const PATH = yield* Config.String("PATH");
-  const folder = yield* fs.makeTempDirectoryScoped({ prefix: "carry-test-" });
+
+  const prefix = "carry-test-";
+
+  const folder = yield* fs.makeTempDirectoryScoped(
+    (yield* fs.exists(memoryFolder))
+      ? { directory: memoryFolder, prefix }
+      : { prefix }
+  );
+
   const data = paths.join(folder, "data");
   const files = paths.join(folder, "files");
   yield* fs.makeDirectory(data);
@@ -230,7 +243,7 @@ export const Described = Schema.Struct({
   id: Schema.String,
   kept: Schema.Boolean,
   kind: ItemKind,
-  latest: Schema.NullOr(Schema.String),
+  latest: Schema.String,
   link: Schema.String,
   name: Schema.String,
   sha256: Sha256,

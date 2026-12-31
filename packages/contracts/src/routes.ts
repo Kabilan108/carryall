@@ -1,4 +1,4 @@
-import type { Alias, ItemId, Sha256, UploadId } from "./domain.ts";
+import type { Alias, Item, ItemId, Sha256, UploadId } from "./domain.ts";
 
 export const writeHeader = "x-carryall";
 
@@ -20,6 +20,9 @@ export const filePath = (sha256: Sha256, fileName: string): string =>
 export const latestPath = (alias: Alias): string => `/${alias}/latest`;
 
 export const itemPath = (id: ItemId): string => `/i/${id}`;
+
+export const newestPath = ({ alias, id }: Pick<Item, "alias" | "id">): string =>
+  alias === null ? `${itemPath(id)}/latest` : latestPath(alias);
 
 export const thumbnailPath = (id: ItemId, version: number): string =>
   `/api/items/${id}/versions/${version}/thumbnail`;

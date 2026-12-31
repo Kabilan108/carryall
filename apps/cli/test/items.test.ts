@@ -127,6 +127,55 @@ layer(Bench.layer, { excludeTestServices: true })("carry items", (it) => {
     })
   );
 
+  it.effect("asks which version when a link fits several", () =>
+    Effect.gen(function* test() {
+      const { json } = yield* Bench;
+      const first = yield* add("aba.txt", "a side", "--as", "aba");
+      yield* add("aba.txt", "b side", "--as", "aba");
+      yield* add("aba.txt", "a side", "--as", "aba");
+      const refused = yield* reportedBy(["rm", first.link]);
+      const kept = yield* json(Described, ["keep", first.link]);
+
+      const removed = yield* json(Removed, [
+        "rm",
+        first.link,
+        "--version",
+        "1",
+      ]);
+
+      assert.strictEqual(refused.error.code, "Ambiguous");
+      assert.include(refused.error.message, "versions 3, 1");
+      assert.strictEqual(kept.id, first.id);
+      assert.deepStrictEqual(removed, { id: first.id, version: 1 });
+    })
+  );
+
+  it.effect("tells an alias from another item's ID", () =>
+    Effect.gen(function* test() {
+      const { url } = yield* Bench;
+      const named = yield* add("by id.txt", "by id");
+      const other = yield* add("by alias.txt", "by alias", "--as", named.id);
+      const { json } = yield* Bench;
+      const bare = yield* reportedBy(["keep", named.id]);
+      const byId = yield* json(Described, ["keep", `${url}/i/${named.id}`]);
+
+      const byNewestId = yield* json(Described, [
+        "keep",
+        `${url}/i/${named.id}/latest`,
+      ]);
+
+      const byAlias = yield* json(Described, [
+        "keep",
+        `${url}/${named.id}/latest`,
+      ]);
+
+      assert.strictEqual(bare.error.code, "Ambiguous");
+      assert.strictEqual(byId.id, named.id);
+      assert.strictEqual(byNewestId.id, named.id);
+      assert.strictEqual(byAlias.id, other.id);
+    })
+  );
+
   it.effect("asks for an ID when a link fits several items", () =>
     Effect.gen(function* test() {
       const one = yield* add("twin.txt", "same bytes");

@@ -1,6 +1,17 @@
+import { Carryall } from "@carryall/client/api";
+import { BunHttpClient } from "@effect/platform-bun";
 import { assert, layer } from "@effect/vitest";
-import { Effect, FileSystem, Schema } from "effect";
+import {
+  ConfigProvider,
+  Effect,
+  FileSystem,
+  Layer,
+  Option,
+  Schema,
+} from "effect";
 
+import { get } from "../src/get.ts";
+import { Json } from "../src/output.ts";
 import { Bench, Described, read, reportedBy, write } from "./support.ts";
 
 const Saved = Schema.Struct({ ...Described.fields, path: Schema.String });
@@ -18,6 +29,7 @@ layer(Bench.layer, { excludeTestServices: true })("carry get", (it) => {
         put.link,
         `${url}/plan/latest`,
         `${url}/i/${put.id}`,
+        `${url}/i/${put.id}/latest`,
       ];
 
       for (const [index, reference] of references.entries()) {
@@ -109,6 +121,98 @@ layer(Bench.layer, { excludeTestServices: true })("carry get", (it) => {
 
       const left = yield* fs.readDirectory(file("."));
       assert.isFalse(left.some((name) => name.startsWith(".carry-")));
+    })
+  );
+
+  it.effect("uses the name in the link when contents are shared", () =>
+    Effect.gen(function* test() {
+      const fs = yield* FileSystem.FileSystem;
+      const { file, json, run, url } = yield* Bench;
+      yield* write("report.txt", "shared contents");
+      const report = yield* json(Described, ["put", "report.txt"]);
+      yield* write("other.txt", "shared contents");
+      yield* json(Described, ["put", "other.txt"]);
+      yield* fs.makeDirectory(file("dest"));
+      yield* write("dest/other.txt", "keep this");
+      yield* run(["get", report.link, "--to", "dest/", "--force"]);
+
+      const unknown = yield* reportedBy([
+        "get",
+        `${url}/f/${report.sha256.slice(0, 16)}/renamed.txt`,
+      ]);
+
+      assert.strictEqual(yield* read("dest/report.txt"), "shared contents");
+      assert.strictEqual(yield* read("dest/other.txt"), "keep this");
+      assert.strictEqual(unknown.error.code, "Ambiguous");
+    })
+  );
+
+  it.effect("treats a trailing slash as a folder", () =>
+    Effect.gen(function* test() {
+      const { json } = yield* Bench;
+      yield* write("slash.txt", "slash");
+      const put = yield* json(Described, ["put", "slash.txt"]);
+      yield* write("plain", "a regular file");
+
+      const refused = yield* reportedBy([
+        "get",
+        put.id,
+        "--to",
+        "plain/",
+        "--force",
+      ]);
+
+      assert.strictEqual(refused.error.code, "NotAFolder");
+      assert.strictEqual(yield* read("plain"), "a regular file");
+    })
+  );
+
+  it.effect("prints no control characters from the path", () =>
+    Effect.gen(function* test() {
+      const { json, run } = yield* Bench;
+      yield* write("colour.txt", "colour");
+      const put = yield* json(Described, ["put", "colour.txt"]);
+      const saved = yield* run(["get", put.id, "--to", "\u001B[31mred.txt"]);
+
+      assert.strictEqual(saved.code, 0);
+      assert.notInclude(saved.stdout, "\u001B");
+      assert.strictEqual(yield* read("\u001B[31mred.txt"), "colour");
+    })
+  );
+
+  it.effect("leaves no empty file when renaming fails", () =>
+    Effect.gen(function* test() {
+      const fs = yield* FileSystem.FileSystem;
+      const { file, json, url } = yield* Bench;
+      yield* write("renamed.txt", "renamed");
+      const put = yield* json(Described, ["put", "renamed.txt"]);
+      const target = file("arrives.txt");
+
+      yield* get({
+        force: false,
+        reference: put.id,
+        to: Option.some(target),
+        version: Option.none(),
+      }).pipe(
+        Effect.provideService(Json, true),
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          rename: (from) => fs.rename(from, "/proc/nowhere"),
+        }),
+        Effect.provide([
+          Layer.provideMerge(Carryall.layer(url), BunHttpClient.layer),
+          ConfigProvider.layer(
+            ConfigProvider.fromEnv({ env: { CARRYALL_URL: url } })
+          ),
+        ]),
+        Effect.exit
+      );
+
+      const contents = yield* fs
+        .readFileString(target)
+        .pipe(Effect.orElseSucceed(() => null));
+
+      assert.notStrictEqual(contents, "");
     })
   );
 

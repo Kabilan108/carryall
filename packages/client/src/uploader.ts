@@ -2,7 +2,7 @@ import type { CarryallApi } from "@carryall/contracts/api";
 import type { Item, Sha256, UploadId } from "@carryall/contracts/domain";
 import { UploadIncomplete } from "@carryall/contracts/errors";
 import { uploadContentPath } from "@carryall/contracts/routes";
-import { Duration, Effect, Schedule, Schema } from "effect";
+import { Duration, Effect, Predicate, Schedule, Schema } from "effect";
 import { HttpClient, HttpClientError } from "effect/http";
 import type { HttpApiClient } from "effect/http-api";
 
@@ -33,7 +33,7 @@ export interface UploadOptions {
   readonly send: SendRange;
   readonly sha256: Effect.Effect<Sha256 | null>;
   readonly resume: UploadId | null;
-  readonly onStarted: (id: UploadId) => void;
+  readonly onStarted: (id: UploadId) => Effect.Effect<void>;
   readonly onProgress: (sent: number) => void;
 }
 
@@ -54,6 +54,11 @@ const isTemporaryStatus = (status: number) =>
   temporaryStatuses.has(status) ||
   (status >= 500 && status !== driveFullStatus);
 
+const wasCutOff = ({ reason }: HttpClientError.HttpClientError) =>
+  Predicate.isTagged(reason, "DecodeError") &&
+  reason.cause !== undefined &&
+  !(reason.cause instanceof SyntaxError);
+
 type UploadError =
   | Effect.Error<
       ReturnType<
@@ -73,7 +78,7 @@ const isTemporary = (error: UploadError): boolean => {
   if (HttpClientError.isHttpClientError(error)) {
     return error.response === undefined
       ? HttpClient.isTransientError(error)
-      : isTemporaryStatus(error.response.status);
+      : isTemporaryStatus(error.response.status) || wasCutOff(error);
   }
 
   return Schema.is(UploadIncomplete)(error);
@@ -105,7 +110,7 @@ export const upload = Effect.fn("upload")(function* upload(
     })
   );
 
-  options.onStarted(id);
+  yield* options.onStarted(id);
 
   const sha256 = yield* Effect.cached(options.sha256);
   let stored = -1;
