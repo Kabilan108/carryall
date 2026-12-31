@@ -26,6 +26,7 @@ import { SqlClient, SqlSchema } from "effect/sql";
 import type { Statement } from "effect/sql";
 
 import { Blobs } from "./blobs.ts";
+import { queueSteps } from "./processing/steps.ts";
 
 export const lifetime = Duration.days(14);
 
@@ -246,6 +247,8 @@ const make = Effect.gen(function* make() {
       sha256: addition.sha256,
       size: addition.size,
     })}`;
+
+    yield* queueSteps(sql, sql`sha256 = ${addition.sha256}`);
 
     return id;
   });

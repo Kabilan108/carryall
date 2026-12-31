@@ -1,7 +1,9 @@
 import type { Box } from "@carryall/contracts/domain";
 import { assert, describe, it } from "@effect/vitest";
-import { Effect } from "effect";
+import { Effect, Layer } from "effect";
+import { SqlClient } from "effect/sql";
 
+import { Search } from "../../src/processing/search.ts";
 import { TestPlatform, temporaryFolder } from "../harness.ts";
 import { pdf, screenshot, sidewaysPhoto } from "./fixtures.ts";
 import { start } from "./harness.ts";
@@ -59,8 +61,98 @@ describe("search", { timeout: 60_000 }, () => {
       assertSurrounds(together.box, gatewayTimeout);
       const apart = (yield* find("gateway relay"))[0]?.matches[0];
       assertSurrounds(apart?.box, gateway);
-      assert.deepStrictEqual(yield* find("gateway nothing"), []);
+      assert.deepStrictEqual(yield* find("gateway missing"), []);
       assert.deepStrictEqual(yield* find("ateway"), []);
+    }).pipe(Effect.provide(TestPlatform))
+  );
+
+  it.effect("finds words on different pages, best page first", () =>
+    Effect.gen(function* test() {
+      const { add, find, settled } = yield* start(yield* temporaryFolder);
+
+      const document = pdf(
+        [
+          "Invoice from Acme",
+          "nothing here",
+          "due in March",
+          "march invoice total",
+          "invoice copy",
+        ].map((text) => [{ text, x: 100, y: 500 }])
+      );
+
+      yield* settled(yield* add(document));
+      yield* settled(yield* add(pdf([[{ text: "invoice", x: 9, y: 9 }]])));
+      const hits = yield* find("invoice march");
+      assert.strictEqual(hits.length, 1);
+
+      assert.deepStrictEqual(
+        hits[0]?.matches.map(({ hit, page }) => [page, hit]),
+        [
+          [4, "invoice"],
+          [1, "Invoice"],
+          [3, "March"],
+          [5, "invoice"],
+        ]
+      );
+
+      assert.strictEqual((yield* find("acme mar"))[0]?.matches.length, 3);
+      assert.deepStrictEqual(yield* find("invoice march missing"), []);
+    }).pipe(Effect.provide(TestPlatform))
+  );
+
+  it.effect("never shows another file's text when an id is used again", () =>
+    Effect.gen(function* test() {
+      const { add, settled, sql } = yield* start(yield* temporaryFolder);
+      yield* settled(yield* add("relay original", "one.txt"));
+
+      const swap = Effect.gen(function* swap() {
+        yield* sql`DELETE FROM versions`;
+        yield* settled(yield* add("relay secret", "two.txt"));
+      }).pipe(Effect.orDie);
+
+      const slowSql = new Proxy(sql, {
+        apply: (target, _self, args: [TemplateStringsArray, ...string[]]) => {
+          const statement = target(...args);
+
+          return args[0].join("").includes("text, boxes FROM passages")
+            ? swap.pipe(Effect.andThen(statement))
+            : statement;
+        },
+      });
+
+      const { find } = yield* Search.pipe(
+        Effect.provide(
+          Search.layer.pipe(
+            Layer.provide(Layer.succeed(SqlClient.SqlClient, slowSql))
+          )
+        )
+      );
+
+      assert.deepStrictEqual(yield* find("relay"), []);
+      const ids = yield* sql`SELECT id FROM passages`;
+      assert.deepStrictEqual(
+        ids.map(({ id }) => id),
+        [1]
+      );
+    }).pipe(Effect.provide(TestPlatform))
+  );
+
+  it.effect("reads coloured and overtyped terminal output", () =>
+    Effect.gen(function* test() {
+      const { add, find, settled } = yield* start(yield* temporaryFolder);
+
+      yield* settled(
+        yield* add(
+          "\u001B]0;title\u0007\u001B[1;31mERROR\u001B[0m relay\u001B(B N\bNA\bAME 10%\b\b\b 20%"
+        )
+      );
+
+      const match = (yield* find("error"))[0]?.matches[0];
+      assert.isOk(match);
+      assert.strictEqual(match.before, "");
+      assert.strictEqual(match.hit, "ERROR");
+      assert.strictEqual(match.after, " relay NAME 10 20%");
+      assert.deepStrictEqual(yield* find("31merror"), []);
     }).pipe(Effect.provide(TestPlatform))
   );
 

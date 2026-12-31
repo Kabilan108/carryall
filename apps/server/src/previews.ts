@@ -3,7 +3,7 @@ import { NotFound } from "@carryall/contracts/errors";
 import { Effect, Schema } from "effect";
 import { HttpRouter, HttpServerResponse } from "effect/http";
 
-import { immutable, orMissing, safetyHeaders } from "./downloads.ts";
+import { immutable, asFile, safetyHeaders } from "./downloads.ts";
 import { Items } from "./items.ts";
 import { Processing } from "./processing/processing.ts";
 
@@ -49,7 +49,7 @@ export const Previews = HttpRouter.use(
         const sha256 = yield* contentsOf(params);
 
         return sendPicture(yield* processing.thumbnail(sha256));
-      }).pipe(orMissing)
+      }).pipe(asFile)
     );
 
     yield* router.add(
@@ -60,7 +60,7 @@ export const Previews = HttpRouter.use(
         const sha256 = yield* contentsOf(params);
 
         return sendPicture(yield* processing.page(sha256, params.page));
-      }).pipe(orMissing)
+      }).pipe(asFile)
     );
   })
 );

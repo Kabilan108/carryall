@@ -53,7 +53,10 @@ export const TestPlatform = Layer.mergeAll(
   BunServices.layer,
   FetchHttpClient.layer.pipe(
     Layer.provide(
-      Layer.succeed(FetchHttpClient.RequestInit, { keepalive: false })
+      Layer.succeed(FetchHttpClient.RequestInit, {
+        keepalive: false,
+        redirect: "manual",
+      })
     )
   )
 );

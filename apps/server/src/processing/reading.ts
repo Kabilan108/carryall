@@ -155,15 +155,31 @@ const decode = Option.liftThrowable((bytes: Uint8Array) =>
   new TextDecoder(encodingOf(bytes), { fatal: true }).decode(bytes)
 );
 
+const escape = "\u001B";
+
+const bell = "\u0007";
+
+const terminalControls = new RegExp(
+  [
+    `${escape}(?:${[
+      String.raw`\[[0-?]*[ -/]*[@-~]`,
+      String.raw`[\]PX^_][^${bell}${escape}]*(?:${bell}|${escape}\\)`,
+      "[ -/]*[0-~]",
+    ].join("|")})?`,
+    String.raw`[^\n\b]?[\b]`,
+  ].join("|"),
+  "gu"
+);
+
 const isBinary = (text: string): boolean =>
-  /(?![\t\n\v\f\r])\p{Cc}/u.test(text.replaceAll("\u001B", ""));
+  /(?![\t\n\v\f\r])\p{Cc}/u.test(text);
 
 const readText = ({ path }: Blob) =>
   Effect.promise(() => Bun.file(path).bytes()).pipe(
     Effect.map((bytes) => {
       const text = Option.getOrElse(decode(bytes), () =>
         new TextDecoder("windows-1252").decode(bytes)
-      );
+      ).replaceAll(terminalControls, "");
 
       return isBinary(text)
         ? []

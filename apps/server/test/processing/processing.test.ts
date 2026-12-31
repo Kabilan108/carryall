@@ -55,6 +55,43 @@ describe("processing", { timeout: 60_000 }, () => {
     }).pipe(Effect.provide(TestPlatform))
   );
 
+  it.effect("ignores the result of a claim that was replaced", () =>
+    Effect.gen(function* test() {
+      const { add, settled, sql, stepsOf } = yield* start(
+        yield* temporaryFolder
+      );
+
+      const picture = yield* screenshot(dense);
+      const first = yield* add(picture);
+      const second = yield* add(new Uint8Array([...picture, 0]));
+
+      for (const sha256 of [first, second]) {
+        yield* eventually(stepsOf(sha256), (rows) =>
+          rows.some(({ name, state }) => name === "text" && state === "started")
+        );
+      }
+
+      yield* sql`UPDATE steps SET claim = 'newer' WHERE name = 'text'`;
+      const next = yield* add("handled once a worker is free");
+      yield* settled(next);
+
+      const states = yield* sql`SELECT state FROM steps
+        WHERE name = 'text' AND sha256 <> ${next}`;
+
+      assert.deepStrictEqual(
+        states.map(({ state }) => state),
+        ["started", "started"]
+      );
+
+      const passages = yield* sql`SELECT sha256 FROM passages`;
+
+      assert.deepStrictEqual(
+        passages.map(({ sha256 }) => sha256),
+        [next]
+      );
+    }).pipe(Effect.provide(TestPlatform))
+  );
+
   it.effect("gives up on a file that keeps stopping the server", () =>
     Effect.gen(function* test() {
       const folder = yield* temporaryFolder;

@@ -42,8 +42,8 @@ Bodies are streamed. Nothing holds a whole file in memory.
 - `/f/<16 or more hex>/<any name>` serves a blob while a live version uses it. It supports `HEAD`, single ranges, `If-Range` and `ETag`. The response is immutable.
 - `/<alias>/latest` serves the newest version directly, without a redirect, uncached.
 - `/i/<item id>/latest` does the same for every item, with or without an alias.
-- Every download carries `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox; default-src 'none'` with only what inline images, media and PDFs need, and `Cross-Origin-Resource-Policy: same-origin`.
-- Images other than SVG, audio, video, PDF and plain text may open inline. Everything else is an attachment.
+- Every download carries `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox; default-src 'none'; frame-ancestors 'none'` with only what inline images, media and PDFs need (audio and video also need `allow-same-origin` to play), and `Cross-Origin-Resource-Policy: same-origin`.
+- Images, audio, video, PDF and plain text may open inline, but never a type ending in `+xml`, such as SVG. Everything else is an attachment.
 
 ## Who is calling
 
@@ -57,12 +57,13 @@ Bodies are streamed. Nothing holds a whole file in memory.
 
 - Every request that changes something needs the `x-carryall` header and must not have `Sec-Fetch-Site: cross-site` or `same-site`. There are no CORS headers.
 - `Host` must be in `CARRYALL_HOSTS`. This stops DNS rebinding.
+- Files, thumbnails and page pictures are refused when a browser asks for them as a script, style or worker.
 - Uploaded names, types, URLs and text are untrusted everywhere.
 
 ## Search
 
-- `q` matches every word, by prefix, in file names, text files, PDFs and text in images. Results are newest first, one hit per item, using its newest version that matches.
-- Matches say where: `page` for PDFs, and `box` (fractions of the page or image, 0 to 1) for PDFs and images.
+- Every word of `q` must match, by prefix, somewhere in the file's text (text files, PDFs, text in images), or all of them in its name. Results are newest first, one hit per item, using its newest version that matches.
+- Matches say where: `page` for PDFs, and `box` (fractions of the page or image, 0 to 1) for PDFs and images. A PDF has a match for each page with any of the words, starting with the page that has the most of them.
 - A background worker processes each new blob once: thumbnail, page count, text. Failure marks the step and never affects the file. Tools run as child processes with a time limit. Work left over from a restart continues.
 - Limits: text files up to 5 MB, text from the first 200 pages of a PDF, images up to 60 megapixels.
 - Steps are a list, so another one such as tagging can be added later and run over old files. Do not build tagging now.

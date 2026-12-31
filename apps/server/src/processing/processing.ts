@@ -15,7 +15,7 @@ import { SqlClient } from "effect/sql";
 import { Blobs } from "../blobs.ts";
 import { Settings } from "../settings.ts";
 import { pageFile, renderPage, thumbnailFile } from "./pictures.ts";
-import { steps } from "./steps.ts";
+import { queueSteps, steps } from "./steps.ts";
 
 const workers = 2;
 
@@ -53,32 +53,22 @@ const make = Effect.gen(function* make() {
     }
   });
 
-  const wake = Effect.forEach(
-    steps,
-    ({ name }) => sql`INSERT INTO steps (sha256, name, state, attempts)
-      SELECT sha256, ${name}, 'waiting', 0 FROM blobs WHERE NOT EXISTS (
-        SELECT 1 FROM steps WHERE steps.sha256 = blobs.sha256 AND name = ${name}
-      ) ORDER BY rowid`,
-    { discard: true }
-  ).pipe(
-    Effect.catchCause((cause) => Effect.logError("Queueing failed", cause)),
-    Effect.andThen(added.open),
-    Effect.asVoid,
-    Effect.withSpan("Processing.wake")
-  );
-
   const claim = Effect.gen(function* claim() {
     for (const step of steps) {
-      const [row] = yield* sql<{ readonly sha256: string }>`UPDATE steps
-        SET state = 'started', attempts = attempts + 1
+      const [row] = yield* sql<{
+        readonly claim: string;
+        readonly sha256: string;
+      }>`UPDATE steps
+        SET state = 'started', attempts = attempts + 1,
+          claim = hex(randomblob(16))
         WHERE rowid = (
           SELECT rowid FROM steps WHERE state = 'waiting' AND name = ${step.name}
           ORDER BY rowid DESC LIMIT 1
         )
-        RETURNING sha256`;
+        RETURNING sha256, claim`;
 
       if (row !== undefined) {
-        return { blob: blobOf(row.sha256), step };
+        return { blob: blobOf(row.sha256), claimed: row.claim, step };
       }
     }
 
@@ -93,10 +83,10 @@ const make = Effect.gen(function* make() {
       return yield* added.await;
     }
 
-    const { blob, step } = job;
+    const { blob, claimed, step } = job;
 
     const state = yield* step
-      .run(blob)
+      .run(blob, claimed)
       .pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning(`No ${step.name} for ${blob.sha256}`, cause).pipe(
@@ -108,7 +98,7 @@ const make = Effect.gen(function* make() {
     yield* Effect.gen(function* record() {
       const settled = yield* sql`UPDATE steps SET state = ${state}
         WHERE sha256 = ${blob.sha256} AND name = ${step.name}
-        AND state = 'started' RETURNING 1`;
+        AND claim = ${claimed} RETURNING 1`;
 
       if (settled.length > 0 && step.visibleOutcomes.includes(state)) {
         yield* sql`UPDATE revision SET value = value + 1`;
@@ -131,7 +121,11 @@ const make = Effect.gen(function* make() {
     Effect.replicateEffect(workers, { concurrency: workers })
   );
 
-  yield* wake.pipe(Effect.andThen(keepWorking), Effect.forkScoped);
+  yield* queueSteps(sql, sql`true`).pipe(
+    Effect.catchCause((cause) => Effect.logError("Queueing failed", cause)),
+    Effect.andThen(keepWorking),
+    Effect.forkScoped
+  );
 
   const existing = (file: string, what: string) =>
     fs.exists(file).pipe(
@@ -181,7 +175,7 @@ const make = Effect.gen(function* make() {
     );
   });
 
-  return { page, thumbnail, wake };
+  return { page, thumbnail, wake: added.open };
 });
 
 export class Processing extends Context.Service<

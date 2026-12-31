@@ -67,7 +67,7 @@ export const Page = Layer.unwrap(
           files.pipe(
             Effect.provideService(
               HttpServerRequest.HttpServerRequest,
-              request.modify({ url: "/" })
+              request.modify({ url: "/index.html" })
             )
           )
         );

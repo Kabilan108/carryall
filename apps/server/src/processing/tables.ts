@@ -1,6 +1,11 @@
 import { Effect } from "effect";
 import { SqlClient } from "effect/sql";
 
+export const addStepClaims = Effect.gen(function* addStepClaims() {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE steps ADD COLUMN claim TEXT`;
+});
+
 export const createProcessingTables = Effect.gen(
   function* createProcessingTables() {
     const sql = yield* SqlClient.SqlClient;

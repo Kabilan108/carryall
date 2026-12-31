@@ -2,7 +2,7 @@ import { Effect, Stream } from "effect";
 import type { FileSystem, PlatformError } from "effect";
 import type { ChildProcessSpawner } from "effect/process";
 import { SqlClient } from "effect/sql";
-import type { SqlError } from "effect/sql";
+import type { SqlError, Statement } from "effect/sql";
 
 import { kindOf } from "./blob.ts";
 import type { Blob } from "./blob.ts";
@@ -17,7 +17,8 @@ interface Step {
   readonly name: string;
   readonly visibleOutcomes: readonly Outcome[];
   readonly run: (
-    blob: Blob
+    blob: Blob,
+    claim: string
   ) => Effect.Effect<
     "done" | "none",
     PlatformError.PlatformError | SqlError.SqlError | ToolFailed,
@@ -49,20 +50,34 @@ const countPages = Effect.fn("Steps.countPages")(function* countPages(
   return "done";
 });
 
-const indexText = Effect.fn("Steps.indexText")(function* indexText(blob: Blob) {
+const indexText = Effect.fn("Steps.indexText")(function* indexText(
+  blob: Blob,
+  claim: string
+) {
   const sql = yield* SqlClient.SqlClient;
-  yield* sql`DELETE FROM passages WHERE sha256 = ${blob.sha256}`;
+  const { sha256 } = blob;
 
-  yield* Stream.runForEach(passagesIn(blob), (passage) =>
+  const isClaimed = sql`EXISTS (
+    SELECT 1 FROM steps
+    WHERE sha256 = ${sha256} AND name = 'text' AND claim = ${claim}
+  )`;
+
+  yield* sql`DELETE FROM passages WHERE sha256 = ${sha256} AND ${isClaimed}`;
+
+  yield* Stream.runForEach(passagesIn(blob), ({ boxes, page, source, text }) =>
     Effect.gen(function* indexPassage() {
       const [row] = yield* sql<{
         readonly id: number;
-      }>`INSERT INTO passages ${sql.insert({ ...passage, sha256: blob.sha256 })} RETURNING id`;
+      }>`INSERT INTO passages (sha256, source, page, text, boxes)
+        SELECT ${sha256}, ${source}, ${page}, ${text}, ${boxes}
+        WHERE ${isClaimed} RETURNING id`;
 
-      yield* sql`INSERT INTO passageWords ${sql.insert({
-        rowid: row?.id,
-        text: withoutMarks(passage.text),
-      })}`;
+      if (row !== undefined) {
+        yield* sql`INSERT INTO passageWords ${sql.insert({
+          rowid: row.id,
+          text: withoutMarks(text),
+        })}`;
+      }
     }).pipe(sql.withTransaction)
   );
 
@@ -78,3 +93,16 @@ export const steps: readonly Step[] = [
   { name: "pages", run: countPages, visibleOutcomes: ["done"] },
   { name: "text", run: indexText, visibleOutcomes: [] },
 ];
+
+export const queueSteps = (
+  sql: SqlClient.SqlClient,
+  condition: Statement.Fragment
+) =>
+  Effect.forEach(
+    steps,
+    ({ name }) => sql`INSERT OR IGNORE INTO steps
+      (sha256, name, state, attempts)
+      SELECT sha256, ${name}, 'waiting', 0 FROM blobs
+      WHERE ${condition} ORDER BY rowid`,
+    { discard: true }
+  );

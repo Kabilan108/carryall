@@ -1,3 +1,4 @@
+import { UploadId } from "@carryall/contracts/domain";
 import { pagePath, thumbnailPath } from "@carryall/contracts/routes";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Exit, FileSystem, Scope } from "effect";
@@ -177,7 +178,7 @@ describe("previews", { timeout: 120_000 }, () => {
           "DROP TABLE passageWords",
           "DROP TABLE steps",
           "DROP TABLE blobs",
-          "DELETE FROM effect_sql_migrations WHERE migration_id = 2",
+          "DELETE FROM effect_sql_migrations WHERE migration_id >= 2",
         ]) {
           database.run(statement);
         }
@@ -188,6 +189,36 @@ describe("previews", { timeout: 120_000 }, () => {
       yield* eventually(search(server, "gateway"), (hits) => hits.length > 0);
       const { versions } = yield* settled(server, id);
       assert.strictEqual(versions[0].thumbnail, "ready");
+    }).pipe(Effect.provide(TestPlatform))
+  );
+
+  it.effect("are queued for the new file only", () =>
+    Effect.gen(function* test() {
+      const folder = yield* temporaryFolder;
+      const server = yield* startServer(folder);
+      const old = yield* put(server, { contents: "old words" });
+      yield* eventually(search(server, "old"), (hits) => hits.length > 0);
+
+      yield* inDatabase(folder, (database) =>
+        database.run("DELETE FROM steps")
+      );
+
+      yield* server.api.uploads
+        .finish({
+          params: { id: UploadId.make("nope") },
+          payload: { sha256: null },
+        })
+        .pipe(Effect.flip);
+
+      const added = yield* put(server, { contents: "new words" });
+      yield* eventually(search(server, "new"), (hits) => hits.length > 0);
+
+      const queued = yield* inDatabase(folder, (database) =>
+        database.query("SELECT DISTINCT sha256 FROM steps").all()
+      );
+
+      assert.deepStrictEqual(queued, [{ sha256: added.versions[0].sha256 }]);
+      assert.notStrictEqual(old.id, added.id);
     }).pipe(Effect.provide(TestPlatform))
   );
 

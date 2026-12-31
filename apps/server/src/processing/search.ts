@@ -26,7 +26,11 @@ const wordStart = `(?<!${letter})`;
 const partStart = String.raw`(?:${wordStart}|(?<=\p{N})(?=\p{L})|(?<=\p{L}\p{M}*)(?=\p{N}))`;
 
 const wordsOf = (query: string): readonly string[] =>
-  (withoutMarks(query).match(/[\p{L}\p{N}]+/gu) ?? []).slice(0, mostWords);
+  (
+    withoutMarks(query)
+      .toLowerCase()
+      .match(/[\p{L}\p{N}]+/gu) ?? []
+  ).slice(0, mostWords);
 
 const patternOf = (word: string) =>
   Array.fromIterable(word)
@@ -100,6 +104,38 @@ const matchPassage = (
 const make = Effect.gen(function* make() {
   const sql = yield* SqlClient.SqlClient;
 
+  const findPassages = Effect.fnUntraced(function* findPassages(
+    words: ReadonlySet<string>
+  ) {
+    let found: ReadonlyMap<string, Map<number, number>> | null = null;
+
+    for (const word of words) {
+      const rows = yield* sql<{
+        readonly id: number;
+        readonly sha256: string;
+      }>`SELECT id, sha256 FROM passageWords
+        JOIN passages ON passages.id = passageWords.rowid
+        WHERE passageWords MATCH ${`"${word}"*`}`;
+
+      const holding = new Map<string, Map<number, number>>();
+
+      for (const { id, sha256 } of rows) {
+        const wordsHeld =
+          holding.get(sha256) ??
+          (found === null ? new Map<number, number>() : found.get(sha256));
+
+        if (wordsHeld !== undefined) {
+          wordsHeld.set(id, (wordsHeld.get(id) ?? 0) + 1);
+          holding.set(sha256, wordsHeld);
+        }
+      }
+
+      found = holding;
+    }
+
+    return found ?? new Map<string, Map<number, number>>();
+  });
+
   const find = Effect.fn("Search.find")(function* find(query: string) {
     const words = wordsOf(query);
 
@@ -108,25 +144,16 @@ const make = Effect.gen(function* make() {
     }
 
     const patterns = words.map(patternOf);
-    const [first = ""] = patterns;
 
     const inNames = patterns.map(
       (pattern) => new RegExp(`${partStart}${pattern}`, "iu")
     );
 
-    const inPassages = [patterns.join(gap), first].map(
+    const inPassages = [patterns.join(gap), ...patterns].map(
       (pattern) => new RegExp(`${wordStart}${pattern}`, "iu")
     );
 
-    const rows = yield* sql<{
-      readonly id: number;
-      readonly sha256: string;
-    }>`SELECT id, sha256 FROM passageWords
-      JOIN passages ON passages.id = passageWords.rowid
-      WHERE passageWords MATCH ${words.map((word) => `"${word}"*`).join(" ")}
-      ORDER BY id`;
-
-    const passages = Array.groupBy(rows, ({ sha256 }) => sha256);
+    const passages = yield* findPassages(new Set(words));
 
     const versions = yield* sql<VersionName>`SELECT
       itemId, number, fileName, sha256 FROM versions
@@ -136,21 +163,24 @@ const make = Effect.gen(function* make() {
     const hits = new Map<ItemId, SearchHit>();
 
     for (const { fileName, itemId, number, sha256 } of versions) {
-      const found = passages[sha256] ?? [];
-
       if (!hits.has(itemId)) {
         const matches = [...matchName(fileName, inNames)];
+        const wordsHeld = passages.get(sha256);
 
-        if (found.length > 0) {
-          const contents = yield* sql<Passage>`SELECT source, page, text, boxes
-            FROM passages WHERE ${sql.in(
-              "id",
-              found.map(({ id }) => id)
-            )}
+        if (wordsHeld !== undefined) {
+          const contents = yield* sql<
+            Passage & { readonly id: number }
+          >`SELECT id, source, page, text, boxes FROM passages
+            WHERE sha256 = ${sha256} AND ${sql.in("id", [...wordsHeld.keys()])}
             ORDER BY id`;
 
           matches.push(
-            ...contents.flatMap((passage) => matchPassage(passage, inPassages))
+            ...contents
+              .toSorted(
+                (one, other) =>
+                  (wordsHeld.get(other.id) ?? 0) - (wordsHeld.get(one.id) ?? 0)
+              )
+              .flatMap((passage) => matchPassage(passage, inPassages))
           );
         }
 

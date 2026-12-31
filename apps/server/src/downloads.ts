@@ -1,5 +1,5 @@
 import { Alias, ItemId } from "@carryall/contracts/domain";
-import { NotFound } from "@carryall/contracts/errors";
+import { NotFound, Refused } from "@carryall/contracts/errors";
 import { hashPrefixLength } from "@carryall/contracts/routes";
 import { Effect, Schema } from "effect";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
@@ -10,12 +10,25 @@ import type { StoredFile } from "./items.ts";
 import { parseRange } from "./range.ts";
 
 const inlineTypes =
-  /^(?:image\/(?!svg)|audio\/|video\/|application\/pdf$|text\/plain$)/u;
+  /^(?!.*\+xml$)(?:image\/|audio\/|video\/|application\/pdf$|text\/plain$)/u;
+
+const playableTypes = /^(?:audio|video)\/(?!.*\+xml$)/u;
+
+const codeDestinations: ReadonlySet<string | undefined> = new Set([
+  "script",
+  "serviceworker",
+  "sharedworker",
+  "style",
+  "worker",
+]);
+
+const policyWith = (sandbox: string): string =>
+  `${sandbox}; default-src 'none'; frame-ancestors 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'`;
 
 export const safetyHeaders = {
-  "content-security-policy":
-    "sandbox; default-src 'none'; img-src 'self'; media-src 'self'; style-src 'unsafe-inline'",
+  "content-security-policy": policyWith("sandbox"),
   "cross-origin-resource-policy": "same-origin",
+  vary: "sec-fetch-dest",
   "x-content-type-options": "nosniff",
 };
 
@@ -46,17 +59,30 @@ const ItemParams = Schema.Struct({ id: ItemId });
 
 const respondNotFound = HttpServerResponse.schemaJson(NotFound);
 
-export const orMissing = <A, R>(
-  response: Effect.Effect<A, NotFound | Schema.SchemaError, R>
-) =>
-  response.pipe(
-    Effect.catchTags({
-      NotFound: (error) =>
-        respondNotFound(error, { status: 404 }).pipe(Effect.orDie),
-      SchemaError: () =>
-        Effect.succeed(HttpServerResponse.empty({ status: 404 })),
-    })
-  );
+const respondRefused = HttpServerResponse.schemaJson(Refused);
+
+export const asFile = Effect.fnUntraced(
+  function* asFile<A, R>(
+    response: Effect.Effect<A, NotFound | Schema.SchemaError, R>
+  ) {
+    const { headers } = yield* HttpServerRequest.HttpServerRequest;
+
+    return codeDestinations.has(headers["sec-fetch-dest"])
+      ? yield* new Refused({ reason: "Files can't be loaded as code." })
+      : yield* response;
+  },
+  Effect.catchTags({
+    NotFound: (error) =>
+      respondNotFound(error, { status: 404 }).pipe(Effect.orDie),
+    Refused: (error) =>
+      respondRefused(error, {
+        headers: { vary: safetyHeaders.vary },
+        status: 403,
+      }).pipe(Effect.orDie),
+    SchemaError: () =>
+      Effect.succeed(HttpServerResponse.empty({ status: 404 })),
+  })
+);
 
 export const Downloads = HttpRouter.use(
   Effect.fnUntraced(function* addDownloads(router) {
@@ -76,6 +102,11 @@ export const Downloads = HttpRouter.use(
         "accept-ranges": "bytes",
         "cache-control": cacheControl,
         "content-disposition": disposition(file, name),
+        "content-security-policy": policyWith(
+          playableTypes.test(file.mediaType)
+            ? "sandbox allow-same-origin"
+            : "sandbox"
+        ),
         "content-type":
           file.mediaType === "text/plain"
             ? "text/plain; charset=utf-8"
@@ -135,7 +166,7 @@ export const Downloads = HttpRouter.use(
         const file = yield* items.findFile(hash, name);
 
         return yield* send(file, name, immutable);
-      }).pipe(orMissing)
+      }).pipe(asFile)
     );
 
     yield* router.add(
@@ -146,7 +177,7 @@ export const Downloads = HttpRouter.use(
         const file = yield* items.newestFileWithAlias(alias);
 
         return yield* send(file, file.fileName, "no-store");
-      }).pipe(orMissing)
+      }).pipe(asFile)
     );
 
     yield* router.add(
@@ -157,7 +188,7 @@ export const Downloads = HttpRouter.use(
         const file = yield* items.newestFile(id);
 
         return yield* send(file, file.fileName, "no-store");
-      }).pipe(orMissing)
+      }).pipe(asFile)
     );
   })
 );

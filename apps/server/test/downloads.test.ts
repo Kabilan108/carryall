@@ -1,9 +1,17 @@
-import { filePath } from "@carryall/contracts/routes";
+import { Alias } from "@carryall/contracts/domain";
+import {
+  filePath,
+  itemPath,
+  latestPath,
+  pagePath,
+  thumbnailPath,
+} from "@carryall/contracts/routes";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect } from "effect";
 
 import {
   TestPlatform,
+  alias,
   put,
   request,
   startServer,
@@ -88,6 +96,8 @@ describe("downloads", () => {
         ["text/html", "attachment"],
         ["image/svg+xml", "attachment"],
         ["application/xhtml+xml", "attachment"],
+        ["image/strange+xml", "attachment"],
+        ["video/strange+xml", "attachment"],
         ["TEXT/HTML; charset=utf-8", "attachment"],
         ["text/html\r\nx-bad: 1", "attachment"],
         ["image/png", "inline"],
@@ -119,10 +129,79 @@ describe("downloads", () => {
 
         assert.match(
           headers["content-security-policy"] ?? "",
-          /^sandbox; default-src 'none'/u
+          /^sandbox; default-src 'none'; frame-ancestors 'none';/u
         );
 
         assert.isUndefined(headers["x-bad"]);
+      }
+    }).pipe(Effect.provide(TestPlatform))
+  );
+
+  it.effect("let audio and video play, still without scripts", () =>
+    Effect.gen(function* test() {
+      const server = yield* startServer(yield* temporaryFolder);
+
+      for (const mediaType of ["audio/mpeg", "video/mp4"]) {
+        const item = yield* put(server, { contents: mediaType, mediaType });
+
+        const { headers } = yield* request(
+          server,
+          "GET",
+          filePath(item.versions[0].sha256, "a")
+        );
+
+        assert.match(
+          headers["content-security-policy"] ?? "",
+          /^sandbox allow-same-origin; default-src 'none'; frame-ancestors 'none';/u
+        );
+
+        assert.notInclude(headers["content-security-policy"], "script");
+      }
+    }).pipe(Effect.provide(TestPlatform))
+  );
+
+  it.effect("can't be loaded as scripts, styles or workers", () =>
+    Effect.gen(function* test() {
+      const server = yield* startServer(yield* temporaryFolder);
+
+      const item = yield* put(server, {
+        contents: "alert(1)",
+        mediaType: "text/javascript",
+        target: alias("koma"),
+      });
+
+      const paths = [
+        filePath(item.versions[0].sha256, "a.js"),
+        latestPath(Alias.make("koma")),
+        `${itemPath(item.id)}/latest`,
+        thumbnailPath(item.id, 1),
+        pagePath(item.id, 1, 1),
+      ];
+
+      for (const path of paths) {
+        const load = (destination: string) =>
+          request(server, "GET", path, {
+            headers: { "sec-fetch-dest": destination },
+          });
+
+        for (const destination of [
+          "script",
+          "serviceworker",
+          "sharedworker",
+          "style",
+          "worker",
+        ]) {
+          const refused = yield* load(destination);
+          assert.strictEqual(refused.status, 403, `${path} ${destination}`);
+          assert.notInclude(refused.body, "alert");
+        }
+
+        const opened = yield* load("document");
+        assert.notStrictEqual(opened.status, 403, path);
+
+        if (opened.status === 200) {
+          assert.strictEqual(opened.headers.vary, "sec-fetch-dest");
+        }
       }
     }).pipe(Effect.provide(TestPlatform))
   );

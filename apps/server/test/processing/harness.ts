@@ -6,6 +6,7 @@ import { Blobs } from "../../src/blobs.ts";
 import { Database } from "../../src/database.ts";
 import { Processing } from "../../src/processing/processing.ts";
 import { Search } from "../../src/processing/search.ts";
+import { queueSteps } from "../../src/processing/steps.ts";
 import { Settings } from "../../src/settings.ts";
 import { eventually } from "../harness.ts";
 import { run } from "./fixtures.ts";
@@ -86,6 +87,7 @@ export const start = Effect.fnUntraced(function* start(data: string) {
       size: contents.length,
     })}`;
 
+    yield* queueSteps(sql, sql`sha256 = ${sha256}`);
     yield* processing.wake;
 
     return sha256;
