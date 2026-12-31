@@ -1,0 +1,19 @@
+import tailwindcss from "@tailwindcss/vite";
+import react from "@vitejs/plugin-react";
+import { defineConfig } from "vite";
+
+const server = "http://127.0.0.1:8347";
+
+export default defineConfig({
+  plugins: [react(), tailwindcss()],
+  server: {
+    host: "127.0.0.1",
+    port: 8346,
+    proxy: {
+      "/api": server,
+      "/f/": server,
+      "^/[a-z0-9-]+/latest$": server,
+    },
+    strictPort: true,
+  },
+});
