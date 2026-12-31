@@ -4,7 +4,7 @@
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
   outputs =
-    { nixpkgs, ... }:
+    { self, nixpkgs }:
     let
       forAllSystems =
         f:
@@ -14,6 +14,27 @@
         ] (system: f nixpkgs.legacyPackages.${system});
     in
     {
+      overlays.default = final: _: {
+        carry = final.callPackage ./nix/cli.nix { };
+        carryall-server = final.callPackage ./nix/server.nix { };
+      };
+
+      nixosModules.default = ./nix/module.nix;
+
+      packages.x86_64-linux =
+        let
+          pkgs = nixpkgs.legacyPackages.x86_64-linux;
+        in
+        {
+          carry = pkgs.callPackage ./nix/cli.nix { };
+          carryall-server = pkgs.callPackage ./nix/server.nix { };
+          default = self.packages.x86_64-linux.carry;
+        };
+
+      checks.x86_64-linux.service = nixpkgs.legacyPackages.x86_64-linux.callPackage ./nix/test.nix {
+        inherit self;
+      };
+
       devShells = forAllSystems (pkgs: {
         default = pkgs.mkShell {
           packages = [
