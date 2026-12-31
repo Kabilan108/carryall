@@ -37,7 +37,7 @@ import {
 } from "./details.tsx";
 import type { Layout } from "./hooks.ts";
 import { useApp } from "./hooks.ts";
-import { Days, Placeholder, Trouble } from "./list.tsx";
+import { Days, Placeholder, Trouble, Waiting } from "./list.tsx";
 import { MatchPicture } from "./picture.tsx";
 import { Rail } from "./rail.tsx";
 import { go, useRoute, viewEntry } from "./route.ts";
@@ -54,7 +54,7 @@ export const MachineTabs = ({
   readonly className: string;
 }): ReactNode => {
   const app = useApp();
-  const { tabs } = useAtomValue(app.contents);
+  const { tabs } = useAtomValue(app.onScreen);
   const [filters, setFilters] = useAtom(app.filters);
 
   return tabs.map(({ count, from, label }) => (
@@ -74,7 +74,7 @@ export const MachineTabs = ({
 
 const FilterBar = (): ReactNode => {
   const app = useApp();
-  const { search, total } = useAtomValue(app.contents);
+  const { total, words } = useAtomValue(app.onScreen);
   const [filters, setFilters] = useAtom(app.filters);
 
   return (
@@ -106,7 +106,7 @@ const FilterBar = (): ReactNode => {
         </select>
       </label>
       <span className="text-dim ml-auto max-[1280px]:hidden" role="status">
-        {search.words === ""
+        {words === ""
           ? "Newest first"
           : `${plural(total, "result")}, newest first`}
       </span>
@@ -187,7 +187,7 @@ const Side = ({
   readonly onView: () => void;
 }): ReactNode => {
   const app = useApp();
-  const selected = useAtomValue(app.selected);
+  const selected = useAtomValue(app.panel);
   const listing = useAtomValue(app.listing);
   const open = useAtomValue(app.openItem);
   const copy = useAtomSet(app.copyLink);
@@ -265,7 +265,8 @@ export const Desktop = ({
 }): ReactNode => {
   const app = useApp();
   const route = useRoute();
-  const contents = useAtomValue(app.contents);
+  const { search } = useAtomValue(app.contents);
+  const shown = useAtomValue(app.onScreen);
   const filters = useAtomValue(app.filters);
   const selected = useAtomValue(app.selected);
   const clearSelection = useAtomSet(app.selection);
@@ -287,7 +288,7 @@ export const Desktop = ({
     }
   };
 
-  const search = (text: string) => {
+  const changeQuery = (text: string) => {
     setQuery(text);
     deselect();
     scroller.current?.scrollTo({ behavior: "instant", top: 0 });
@@ -323,12 +324,12 @@ export const Desktop = ({
         <h1 className="pl-7 text-lg font-bold max-[1280px]:pl-4">Carryall</h1>
         <SearchField
           className="bg-panel mx-6 h-10 max-[1280px]:mx-4 pointer-coarse:h-11"
-          onChange={search}
+          onChange={changeQuery}
           onClear={
             query === ""
               ? null
               : () => {
-                  search("");
+                  changeQuery("");
                 }
           }
           value={query}
@@ -354,21 +355,21 @@ export const Desktop = ({
         >
           <Trouble />
           <Uploads phone={false} />
-          {contents.groups.length === 0 ? (
-            <Placeholder onAdd={chooseFiles} phone={false} />
-          ) : (
-            <Days
-              groups={contents.groups}
-              kept={filters.kept}
-              onOpen={viewEntry}
-              onSelect={select}
-              selected={drawer ? route.id : (selected?.item.id ?? null)}
-              words={contents.search.words}
-            />
-          )}
-          {contents.groups.length > 1 && (
-            <div className="h-[calc(100%-160px)]" />
-          )}
+          <Waiting waiting={shown.waiting}>
+            {shown.groups.length === 0 ? (
+              <Placeholder onAdd={chooseFiles} phone={false} />
+            ) : (
+              <Days
+                groups={shown.groups}
+                kept={filters.kept}
+                onOpen={viewEntry}
+                onSelect={select}
+                selected={drawer ? route.id : (selected?.item.id ?? null)}
+                words={shown.words}
+              />
+            )}
+          </Waiting>
+          {shown.groups.length > 1 && <div className="h-[calc(100%-160px)]" />}
         </div>
       </main>
       {!drawer && (
@@ -376,7 +377,7 @@ export const Desktop = ({
           aria-label="Selected file"
           className={`border-line border-l ${sideBox}`}
         >
-          {side}
+          <Waiting waiting={search.pending}>{side}</Waiting>
         </aside>
       )}
       {drawer && route.id !== null && (

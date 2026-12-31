@@ -39,7 +39,7 @@ import {
   useTimeAgo,
 } from "./details.tsx";
 import { useApp } from "./hooks.ts";
-import { Excerpt, Placeholder, Trouble } from "./list.tsx";
+import { Excerpt, Placeholder, Trouble, Waiting } from "./list.tsx";
 import { MatchPicture, Picture } from "./picture.tsx";
 import { go, goBack, useRoute, viewEntry } from "./route.ts";
 
@@ -278,7 +278,10 @@ export const SearchScreen = ({
 }): ReactNode => {
   const app = useApp();
 
-  const { groups, search, total } = useAtomValue(app.contents);
+  const { search } = useAtomValue(app.contents);
+  const shown = useAtomValue(app.onScreen);
+  const waiting = shown.waiting && shown.words !== "";
+  const groups = shown.waiting && !waiting ? [] : shown.groups;
 
   if (search.words === "") {
     return (
@@ -296,29 +299,33 @@ export const SearchScreen = ({
     <>
       <div className="text-dim flex items-baseline justify-between pt-2.5 pb-1.5">
         <h1 className="text-ink text-2xl font-semibold" role="status">
-          {search.pending ? "Searching" : plural(total, "result")}
+          {search.pending && !waiting
+            ? "Searching"
+            : plural(shown.total, "result")}
         </h1>
         <span>Newest first</span>
       </div>
       <Chips />
       <Uploads phone />
       {groups.length === 0 && <Placeholder onAdd={onAdd} phone />}
-      {groups
-        .flatMap(({ entries }) => entries)
-        .map((entry) => (
-          <PhoneResult
-            entry={entry}
-            key={entry.item.id}
-            onOpen={() => {
-              go(
-                entry.match === null
-                  ? { id: entry.item.id }
-                  : { screen: "match", target: targetOf(entry) }
-              );
-            }}
-            words={search.words}
-          />
-        ))}
+      <Waiting waiting={waiting}>
+        {groups
+          .flatMap(({ entries }) => entries)
+          .map((entry) => (
+            <PhoneResult
+              entry={entry}
+              key={entry.item.id}
+              onOpen={() => {
+                go(
+                  entry.match === null
+                    ? { id: entry.item.id }
+                    : { screen: "match", target: targetOf(entry) }
+                );
+              }}
+              words={shown.words}
+            />
+          ))}
+      </Waiting>
     </>
   );
 };

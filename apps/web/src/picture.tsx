@@ -1,54 +1,14 @@
 import type { Region, Size } from "@carryall/client/view/crop";
 import { cropAround } from "@carryall/client/view/crop";
-import type { FileType } from "@carryall/client/view/files";
 import { pictureOf, thumbnailOf, typeOf } from "@carryall/client/view/files";
+import { hasSheet } from "@carryall/client/view/sheets";
 import type { Item, Match, Version } from "@carryall/contracts/domain";
-import type { LucideIcon } from "lucide-react";
-import {
-  Box,
-  Disc3,
-  File,
-  FileArchive,
-  FileText,
-  Film,
-  Globe,
-  Image,
-  Mic,
-  NotebookText,
-  Smartphone,
-} from "lucide-react";
 import type { ReactNode } from "react";
 import { useState } from "react";
 
 import { useSize } from "./hooks.ts";
-
-const icons: Readonly<Record<FileType, LucideIcon>> = {
-  android: Smartphone,
-  archive: FileArchive,
-  audio: Mic,
-  disk: Disc3,
-  file: File,
-  image: Image,
-  link: Globe,
-  model: Box,
-  pdf: NotebookText,
-  text: FileText,
-  video: Film,
-};
-
-export const TypeIcon = ({ type }: { readonly type: FileType }): ReactNode => {
-  const Icon = icons[type];
-
-  return (
-    <span className="text-dim grid size-full place-items-center">
-      <Icon
-        aria-hidden
-        className="h-[42%] max-h-16 w-auto"
-        strokeWidth={1.25}
-      />
-    </span>
-  );
-};
+import { TextSheet } from "./sheet.tsx";
+import { TypeIcon } from "./type-icon.tsx";
 
 export const Picture = ({
   className,
@@ -63,6 +23,10 @@ export const Picture = ({
   const path = thumbnailOf(item, version);
   const type = typeOf(item, version);
   const isPage = type === "pdf" || type === "text";
+
+  if (hasSheet(item, version)) {
+    return <TextSheet className={className} match={null} version={version} />;
+  }
 
   return (
     <span
@@ -187,6 +151,10 @@ export const MatchPicture = ({
   readonly version: Version;
 }): ReactNode => {
   const src = match?.box ? pictureOf(item, version, match.page) : null;
+
+  if (hasSheet(item, version)) {
+    return <TextSheet className={className} match={match} version={version} />;
+  }
 
   return src !== null && match?.box ? (
     <CropFrame

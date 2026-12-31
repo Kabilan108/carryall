@@ -49,6 +49,7 @@ import {
   openLabel,
   whereLabel,
 } from "./search.ts";
+import { hasSheet, sheetAround, sheetText } from "./sheets.ts";
 import { sentLabel, sizeLabel } from "./sizes.ts";
 import type { Sample } from "./transfers.ts";
 import { addSample, transferLabels } from "./transfers.ts";
@@ -165,6 +166,12 @@ const openLabelOf = (fields: Partial<Item>, fileName: string) => {
   const only = version(1, 0, { fileName });
 
   return openLabel(entryOf(item("a", [only], fields), only));
+};
+
+const showsSheet = (fileName: string, fields: Partial<Version> = {}) => {
+  const only = version(1, 0, { fileName, ...fields });
+
+  return hasSheet(item("a", [only]), only);
 };
 
 describe("days", () => {
@@ -575,6 +582,50 @@ describe("search", () => {
 
     assert.strictEqual(crop.left, 0);
     assert.strictEqual(crop.top, 0);
+  });
+});
+
+describe("sheets", () => {
+  it("shows text and code, but not empty files or ones with a picture", () => {
+    assert.deepStrictEqual(
+      ["a.md", "a.txt", "a.log", "a.json", "a.ts"].map((name) =>
+        showsSheet(name)
+      ),
+      [true, true, true, true, true]
+    );
+    assert.isFalse(showsSheet("a.apk"));
+    assert.isFalse(showsSheet("a.md", { size: 0 }));
+    assert.isFalse(showsSheet("a.md", { thumbnail: "ready" }));
+  });
+
+  it("removes terminal codes and keeps markup as it is", () => {
+    const escape = String.fromCodePoint(27);
+    const bell = String.fromCodePoint(7);
+
+    assert.strictEqual(
+      sheetText(
+        `\n\n${escape}[1;32mok${escape}[0m [a]\r\n\t${escape}]8;;https://a.example${bell}<b>link</b>${escape}]8;;${bell}\uFFFD${escape}[3`
+      ),
+      "ok [a]\n\t<b>link</b>"
+    );
+    assert.isNull(sheetText("PK\0\0"));
+    assert.isNull(sheetText(" \n\n"));
+  });
+
+  it("starts close enough to the match to show it", () => {
+    const { before } = sheetAround(
+      new Match({
+        after: "",
+        before: `${"word ".repeat(15)}the relay `,
+        box: null,
+        hit: "timeout",
+        page: null,
+        source: "text",
+      })
+    );
+
+    assert.isAtMost(before.length, 37);
+    assert.match(before, /^…word .*the relay $/u);
   });
 });
 

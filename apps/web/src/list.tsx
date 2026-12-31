@@ -144,7 +144,7 @@ const Result = ({
       <button
         aria-label={`Select ${name}`}
         aria-pressed={selected}
-        className="group block"
+        className="group block self-start"
         onClick={() => {
           onSelect(item.id);
         }}
@@ -318,6 +318,20 @@ export const Days = ({
     );
   });
 };
+
+export const Waiting = ({
+  children,
+  waiting,
+}: {
+  readonly children: ReactNode;
+  readonly waiting: boolean;
+}): ReactNode => (
+  <div aria-busy={waiting}>
+    <div className={waiting ? "opacity-50" : ""} inert={waiting}>
+      {children}
+    </div>
+  </div>
+);
 
 const message = (title: string, note: string, action: ReactNode) => (
   <div className="grid justify-items-start gap-3.5 py-14">

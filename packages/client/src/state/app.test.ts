@@ -470,6 +470,67 @@ describe("search results", () => {
       assert.deepStrictEqual(names(), []);
       assert.strictEqual(registry.get(app.contents).places.length, 0);
       assert.isTrue(registry.get(app.contents).search.pending);
+      assert.isNull(registry.get(app.selected));
+    })
+  );
+
+  it.effect("keeps earlier results on screen, marked as waiting", () =>
+    Effect.gen(function* test() {
+      const { app, registry, server } = yield* start([fileItem("a", "a.txt")]);
+      registry.mount(app.onScreen);
+      registry.mount(app.panel);
+
+      const screen = () => {
+        const { groups, total, waiting, words } = registry.get(app.onScreen);
+
+        return [
+          words,
+          waiting,
+          total,
+          groups.length,
+          registry.get(app.panel)?.item.name,
+        ];
+      };
+
+      server.answers = (words) => (words === "nothing" ? [] : [hitOn("a")]);
+      assert.deepStrictEqual(screen(), ["", false, 1, 1, "a.txt"]);
+      registry.set(app.query, "time");
+      assert.deepStrictEqual(screen(), ["", true, 1, 1, "a.txt"]);
+
+      yield* TestClock.adjust("300 millis");
+      assert.deepStrictEqual(screen(), ["time", false, 1, 1, "a.txt"]);
+
+      registry.set(app.query, "nothing");
+      assert.deepStrictEqual(screen(), ["time", true, 1, 1, "a.txt"]);
+
+      yield* TestClock.adjust("300 millis");
+      registry.set(app.query, "nothing at all");
+      assert.deepStrictEqual(screen(), [
+        "nothing at all",
+        false,
+        0,
+        0,
+        undefined,
+      ]);
+    })
+  );
+
+  it.effect("returns to the first file when the search is cleared", () =>
+    Effect.gen(function* test() {
+      const { app, registry, server } = yield* start([
+        fileItem("a", "a.txt"),
+        fileItem("b", "b.txt", 1),
+      ]);
+
+      const shown = () => String(registry.get(app.selected)?.item.id);
+
+      server.answers = () => [hitOn("b")];
+      registry.set(app.query, "timeout");
+      yield* TestClock.adjust("300 millis");
+      assert.strictEqual(shown(), "b");
+
+      registry.set(app.query, "");
+      assert.strictEqual(shown(), "a");
     })
   );
 
@@ -743,6 +804,15 @@ describe("copying and previews", () => {
       assert.strictEqual(
         AsyncResult.getOrThrow(registry.get(preview)),
         "http://carryall/f/aaaaaaaaaaaaaaaa/a.txt bytes=0-199999"
+      );
+
+      const lines = app.firstLines(versions[0]);
+      registry.mount(lines);
+      yield* TestClock.adjust("1 millis");
+
+      assert.strictEqual(
+        AsyncResult.getOrThrow(registry.get(lines)),
+        "http://carryall/f/aaaaaaaaaaaaaaaa/a.txt bytes=0-2047"
       );
     })
   );

@@ -25,9 +25,10 @@ import { PageBoundary } from "./boundary.tsx";
 import { Desktop } from "./desktop.tsx";
 import { QrImage } from "./details.tsx";
 import { AppContext } from "./hooks.ts";
-import { Days } from "./list.tsx";
+import { Days, Waiting } from "./list.tsx";
 import { Phone, SearchScreen } from "./phone.tsx";
 import { Cropped } from "./picture.tsx";
+import { Sheet } from "./sheet.tsx";
 
 const manual = new Item({
   alias: null,
@@ -248,6 +249,28 @@ describe("uploads", () => {
 
     assert.include(markup, "Uploading nixos-sietch.iso");
     assert.include(markup, "The connection dropped");
+  });
+});
+
+describe("Waiting", () => {
+  it("cannot be used while results are old", () => {
+    assert.match(
+      renderToStaticMarkup(<Waiting waiting>old</Waiting>),
+      /<div aria-busy="true"><div [^>]*inert=""[^>]*>old/u
+    );
+    assert.notInclude(
+      renderToStaticMarkup(<Waiting waiting={false}>new</Waiting>),
+      "inert"
+    );
+  });
+});
+
+describe("Sheet", () => {
+  it("draws text, never markup", () => {
+    assert.include(
+      renderToStaticMarkup(<Sheet>{"<b>bold</b>"}</Sheet>),
+      "&lt;b&gt;bold&lt;/b&gt;"
+    );
   });
 });
 

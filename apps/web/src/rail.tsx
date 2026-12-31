@@ -83,7 +83,7 @@ export const Rail = ({
   readonly scroller: RefObject<HTMLElement | null>;
 }): ReactNode => {
   const app = useApp();
-  const { rail } = useAtomValue(app.contents);
+  const { rail, waiting } = useAtomValue(app.onScreen);
   const [kept, openPlace] = useAtom(app.openPlace);
   const current = useDayInView(scroller, rail);
   const strip = useRef<HTMLDivElement>(null);
@@ -228,6 +228,7 @@ export const Rail = ({
       </div>
       <div
         className="scroll-hidden flex min-h-0 touch-none flex-col overflow-y-auto"
+        inert={waiting}
         onKeyDown={step}
         onPointerCancel={stop}
         onPointerDown={(event) => {

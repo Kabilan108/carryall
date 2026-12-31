@@ -28,6 +28,9 @@ const FullPicture = ({
       alt={label}
       className="bg-well block h-auto max-h-none max-w-full rounded-md"
       key={src}
+      onLoad={({ currentTarget }) => {
+        currentTarget.nextElementSibling?.scrollIntoView({ block: "center" });
+      }}
       src={src}
     />
     {box && <Highlight box={box} />}

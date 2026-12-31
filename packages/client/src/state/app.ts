@@ -1,7 +1,7 @@
 import type { Item, ItemId, Version } from "@carryall/contracts/domain";
 import { filePath } from "@carryall/contracts/routes";
 import { Effect, Option } from "effect";
-import { HttpClient, HttpClientRequest } from "effect/http";
+import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import { Carryall } from "../api.ts";
@@ -22,6 +22,7 @@ import { foundFiles, foundPlaces } from "../view/search.ts";
 import { createItems } from "./items.ts";
 import { createNotices } from "./notices.ts";
 import type { Platform } from "./platform.ts";
+import type { Answer } from "./search.ts";
 import { createSearch } from "./search.ts";
 import { createTransfers } from "./transfers.ts";
 
@@ -45,6 +46,10 @@ const nothingSelected: Selection = { id: null, version: null };
 
 const textPreviewBytes = 200_000;
 
+const firstLinesBytes = 2048;
+
+const nothingFound: Answer = { hits: [], words: "" };
+
 export const createApp = (platform: Platform) => {
   const { origin, place } = platform;
   const runtime = Atom.runtime(platform.layer);
@@ -62,20 +67,11 @@ export const createApp = (platform: Platform) => {
     selection
   );
 
-  const contents = Atom.make((get) => {
+  const listFor = (get: Atom.AtomContext, { hits, words }: Answer) => {
     const known = get(items.listing).items;
     const now = get(items.now);
     const wanted = get(filters);
-    const words = get(search.words);
     const searching = words !== "";
-    const answer = get(search.answer);
-
-    const latest = AsyncResult.getOrElse(answer, () => ({
-      hits: [],
-      words: "",
-    }));
-
-    const hits = latest.words === words ? latest.hits : [];
 
     const inPlace = inView(
       searching
@@ -89,20 +85,52 @@ export const createApp = (platform: Platform) => {
     const groups = groupByDay(place, shown, now);
 
     return {
+      filters: wanted,
       groups,
       places: foundPlaces(
         shown.map(({ item }) => item),
         hits
       ),
       rail: railDays(place, groups, wanted.kept, now),
-      search: {
-        failed: searching && AsyncResult.isFailure(answer),
-        pending: searching && latest.words !== words,
-        words,
-      },
       tabs: machineTabs(inPlace, wanted.from),
       total: shown.length,
+      words,
     };
+  };
+
+  const latest = Atom.make((get) =>
+    AsyncResult.getOrElse(get(search.answer), () => nothingFound)
+  );
+
+  const contents = Atom.make((get) => {
+    const words = get(search.words);
+    const known = get(latest);
+    const answered = words === "" || known.words === words;
+
+    return {
+      ...listFor(get, { hits: answered ? known.hits : [], words }),
+      search: {
+        failed: words !== "" && AsyncResult.isFailure(get(search.answer)),
+        pending: !answered,
+        words,
+      },
+    };
+  });
+
+  const onScreen = Atom.make((get) => {
+    const current = get(contents);
+
+    if (current.search.pending && !current.search.failed) {
+      const { places: _, ...earlier } = listFor(get, get(latest));
+
+      if (earlier.groups.length > 0) {
+        return { ...earlier, waiting: true };
+      }
+    }
+
+    const { places: _, search: __, ...rest } = current;
+
+    return { ...rest, waiting: false };
   });
 
   const entries = Atom.make((get) =>
@@ -110,9 +138,8 @@ export const createApp = (platform: Platform) => {
   );
 
   const automatic = Atom.make((get): Automatic | null => {
-    const shown = get(entries);
-    const wanted = get(filters);
-    const words = get(search.words);
+    const { filters: wanted, groups, words } = get(contents);
+    const shown = groups.flatMap((group) => group.entries);
     const previous = Option.getOrNull(get.self<Automatic | null>());
 
     if (
@@ -173,6 +200,16 @@ export const createApp = (platform: Platform) => {
       : entryOf(item, version);
   });
 
+  const panel = Atom.make((get): Entry | null => {
+    const entry = get(selected);
+
+    const { failed, pending } = get(contents).search;
+
+    return pending && !failed
+      ? Option.getOrNull(get.self<Entry | null>())
+      : entry;
+  });
+
   const asked = Atom.make<Chosen | null>(null).pipe(Atom.keepAlive);
 
   const deleting = Atom.writable(
@@ -228,24 +265,29 @@ export const createApp = (platform: Platform) => {
     })
   );
 
-  const textOf = Atom.family((path: string) =>
-    runtime.atom(
-      HttpClient.execute(
-        HttpClientRequest.get(`${origin}${path}`).pipe(
-          HttpClientRequest.setHeader(
-            "range",
-            `bytes=0-${textPreviewBytes - 1}`
+  const startOf = (bytes: number) => {
+    const readStart = Atom.family((path: string) =>
+      runtime
+        .atom(
+          HttpClient.execute(
+            HttpClientRequest.get(`${origin}${path}`).pipe(
+              HttpClientRequest.setHeader("range", `bytes=0-${bytes - 1}`)
+            )
+          ).pipe(
+            Effect.flatMap(HttpClientResponse.filterStatusOk),
+            Effect.flatMap((response) => response.text),
+            Effect.timeout("20 seconds")
           )
         )
-      ).pipe(
-        Effect.flatMap((response) => response.text),
-        Effect.timeout("20 seconds")
-      )
-    )
-  );
+        .pipe(Atom.setIdleTTL("5 minutes"))
+    );
 
-  const textPreview = (version: Item["versions"][number]) =>
-    textOf(filePath(version.sha256, version.fileName));
+    return ({ fileName, sha256 }: Version) =>
+      readStart(filePath(sha256, fileName));
+  };
+
+  const textPreview = startOf(textPreviewBytes);
+  const firstLines = startOf(firstLinesBytes);
 
   return {
     ...items,
@@ -255,11 +297,14 @@ export const createApp = (platform: Platform) => {
     deleting,
     device,
     filters,
+    firstLines,
     notice: notices.notice,
     noticeExpiry: notices.expiry,
+    onScreen,
     openItem,
     openPlace,
     origin,
+    panel,
     place,
     query: setQuery,
     selected,
