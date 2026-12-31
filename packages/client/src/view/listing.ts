@@ -1,4 +1,10 @@
-import type { Item, ItemId, Sender } from "@carryall/contracts/domain";
+import type {
+  Item,
+  ItemId,
+  Match,
+  Sender,
+  Version,
+} from "@carryall/contracts/domain";
 
 import type { Place } from "./days.ts";
 import { dayName, dayOf, lifetimeDays, plural, shortDayName } from "./days.ts";
@@ -19,9 +25,22 @@ export interface MachineTab {
   readonly label: string;
 }
 
+export interface Entry {
+  readonly item: Item;
+  readonly match: Match | null;
+  readonly place: number | null;
+  readonly version: Version;
+}
+
+export interface Target {
+  readonly item: ItemId;
+  readonly place: number | null;
+  readonly version: number;
+}
+
 export interface DayGroup {
   readonly day: number;
-  readonly items: readonly Item[];
+  readonly entries: readonly Entry[];
   readonly name: string;
   readonly note: string;
 }
@@ -34,36 +53,58 @@ export interface RailDay {
   readonly shortName: string;
 }
 
-const passesSender = (item: Item, filters: Filters): boolean =>
-  filters.addedBy === null || newestVersion(item).addedBy === filters.addedBy;
+export const entryOf = (item: Item, version: Version): Entry => ({
+  item,
+  match: null,
+  place: null,
+  version,
+});
 
-const passesPlace = (item: Item, filters: Filters, oldest: number): boolean =>
-  filters.kept
-    ? item.kept
-    : !item.kept || newestVersion(item).createdAt >= oldest;
+export const targetOf = ({ item, place, version }: Entry): Target => ({
+  item: item.id,
+  place,
+  version: version.number,
+});
 
-export const inView = (
-  items: readonly Item[],
+export const isTarget =
+  (target: Target | null) =>
+  ({ item, place, version }: Entry): boolean =>
+    target !== null &&
+    item.id === target.item &&
+    version.number === target.version &&
+    place === target.place;
+
+const passesPlace = (
+  { item, version }: Entry,
   filters: Filters,
   oldest: number
-): readonly Item[] =>
-  items.filter(
-    (item) => passesSender(item, filters) && passesPlace(item, filters, oldest)
+): boolean =>
+  filters.kept ? item.kept : !item.kept || version.createdAt >= oldest;
+
+export const inView = (
+  entries: readonly Entry[],
+  filters: Filters,
+  oldest: number
+): readonly Entry[] =>
+  entries.filter(
+    (entry) =>
+      (filters.addedBy === null || entry.version.addedBy === filters.addedBy) &&
+      passesPlace(entry, filters, oldest)
   );
 
 export const recentSince = (now: number): number =>
   now - lifetimeDays * 86_400_000;
 
 export const fromMachine = (
-  items: readonly Item[],
+  entries: readonly Entry[],
   from: string | null
-): readonly Item[] =>
+): readonly Entry[] =>
   from === null
-    ? items
-    : items.filter((item) => newestVersion(item).from === from);
+    ? entries
+    : entries.filter(({ version }) => version.from === from);
 
 export const machineTabs = (
-  items: readonly Item[],
+  entries: readonly Entry[],
   selected: string | null
 ): readonly MachineTab[] => {
   const counts = new Map<string, number>();
@@ -72,8 +113,8 @@ export const machineTabs = (
     counts.set(selected, 0);
   }
 
-  for (const item of items) {
-    const { from } = newestVersion(item);
+  for (const { version } of entries) {
+    const { from } = version;
     counts.set(from, (counts.get(from) ?? 0) + 1);
   }
 
@@ -82,40 +123,43 @@ export const machineTabs = (
   );
 
   return [
-    { count: items.length, from: null, label: "All machines" },
+    { count: entries.length, from: null, label: "All machines" },
     ...machines.map(([from, count]) => ({ count, from, label: from })),
   ];
 };
 
 export const groupByDay = (
   place: Place,
-  items: readonly Item[],
+  entries: readonly Entry[],
   now: number
 ): readonly DayGroup[] => {
   const today = dayOf(place, now);
-  const days = new Map<number, Item[]>();
+  const days = new Map<number, Entry[]>();
 
-  const newestAdded = items.toSorted(
-    (left, right) =>
-      newestVersion(right).createdAt - newestVersion(left).createdAt
+  const newestAdded = entries.toSorted(
+    (left, right) => right.version.createdAt - left.version.createdAt
   );
 
-  for (const item of newestAdded) {
-    const day = Math.min(today, dayOf(place, newestVersion(item).createdAt));
+  for (const entry of newestAdded) {
+    const day = Math.min(today, dayOf(place, entry.version.createdAt));
     const group = days.get(day);
 
     if (group === undefined) {
-      days.set(day, [item]);
+      days.set(day, [entry]);
     } else {
-      group.push(item);
+      group.push(entry);
     }
   }
 
   return [...days].map(([day, group]) => ({
     day,
-    items: group,
+    entries: group,
     name: dayName(place, day, today),
-    note: groupNote(place, group, now),
+    note: groupNote(
+      place,
+      group.map(({ version }) => version),
+      now
+    ),
   }));
 };
 
@@ -126,7 +170,10 @@ export const railDays = (
   now: number
 ): readonly RailDay[] => {
   const today = dayOf(place, now);
-  const counts = new Map(groups.map(({ day, items }) => [day, items.length]));
+
+  const counts = new Map(
+    groups.map(({ day, entries }) => [day, entries.length])
+  );
 
   if (!kept) {
     for (let age = 0; age < lifetimeDays; age += 1) {
@@ -152,10 +199,10 @@ export const railDays = (
 export const sameName = (
   items: readonly Item[],
   fileName: string
-): Item | null =>
-  items.find(
+): readonly Item[] =>
+  items.filter(
     (item) => item.kind !== "link" && newestVersion(item).fileName === fileName
-  ) ?? null;
+  );
 
 export const findItem = (
   items: readonly Item[],

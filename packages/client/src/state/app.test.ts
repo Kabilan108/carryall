@@ -7,7 +7,7 @@ import {
   Version,
 } from "@carryall/contracts/domain";
 import { assert, describe, it } from "@effect/vitest";
-import { Clock, DateTime, Effect, Layer } from "effect";
+import { Clock, DateTime, Effect, Layer, Option } from "effect";
 import {
   HttpClient,
   HttpClientResponse,
@@ -56,6 +56,19 @@ const fileItem = (id: string, fileName: string, daysAgo = 0): Item => {
   });
 };
 
+const withVersions = (
+  { versions: [first], ...item }: Item,
+  ...changes: readonly Partial<Version>[]
+): Item => {
+  const more = changes.map((change) => {
+    const { ...fields } = first;
+
+    return new Version({ ...fields, ...change });
+  });
+
+  return new Item({ ...item, versions: [first, ...more] });
+};
+
 const file = (fileName: string, send: SendRange): LocalFile => ({
   fileName,
   mediaType: "text/plain",
@@ -65,7 +78,8 @@ const file = (fileName: string, send: SendRange): LocalFile => ({
 
 const start = Effect.fnUntraced(function* start(
   items: readonly Item[],
-  copy: (text: string) => Effect.Effect<void, CopyFailed> = () => Effect.void
+  copy: (text: string) => Effect.Effect<void, CopyFailed> = () => Effect.void,
+  options?: { readonly active: boolean }
 ) {
   yield* TestClock.setTime(now);
   const server = new MemoryServer("jacurutu");
@@ -95,6 +109,7 @@ const start = Effect.fnUntraced(function* start(
     });
 
   const app = createApp({
+    active: options?.active ?? true,
     copy,
     layer: Layer.mergeAll(
       server.client,
@@ -123,7 +138,7 @@ const start = Effect.fnUntraced(function* start(
   const names = () =>
     registry
       .get(app.contents)
-      .groups.flatMap((group) => group.items.map(({ name }) => name));
+      .groups.flatMap((group) => group.entries.map(({ item }) => item.name));
 
   return { app, names, registry, sends, server };
 });
@@ -213,8 +228,130 @@ describe("selection", () => {
       registry.set(app.selection, { id: ItemId.make("old"), version: null });
       assert.strictEqual(registry.get(app.selected)?.item.name, "old.txt");
 
-      registry.set(app.selection, { id: ItemId.make("gone"), version: null });
+      registry.set(app.openItem, ItemId.make("gone"));
       assert.isNull(registry.get(app.selected));
+
+      registry.set(app.openItem, null);
+      assert.strictEqual(registry.get(app.selected)?.item.name, "new.txt");
+    })
+  );
+});
+
+describe("while the list changes", () => {
+  const older = fileItem("older", "older.txt", 1);
+  const newer = fileItem("newer", "newer.txt");
+
+  it.effect("keeps showing the same file until the user asks for others", () =>
+    Effect.gen(function* test() {
+      const { app, registry, server } = yield* start([older]);
+      const shown = () => registry.get(app.selected)?.item.id;
+
+      server.change([newer, older]);
+      yield* TestClock.adjust("2 seconds");
+      assert.strictEqual(shown(), older.id);
+
+      registry.set(app.filters, { ...noFilters });
+      assert.strictEqual(shown(), newer.id);
+
+      server.change([older]);
+      yield* TestClock.adjust("2 seconds");
+      assert.strictEqual(shown(), older.id);
+    })
+  );
+
+  it.effect("keeps the chosen version when its file is opened and closed", () =>
+    Effect.gen(function* test() {
+      const koma = withVersions(older, { number: 2 });
+      const { app, registry } = yield* start([newer, koma]);
+      const shown = () => registry.get(app.selected)?.version.number;
+
+      registry.set(app.selection, { id: koma.id, version: 1 });
+      registry.set(app.openItem, koma.id);
+      assert.strictEqual(shown(), 1);
+
+      registry.set(app.openItem, null);
+      assert.strictEqual(shown(), 1);
+      assert.strictEqual(registry.get(app.selected)?.item.id, koma.id);
+    })
+  );
+
+  it.effect("deletes the file that was asked about", () =>
+    Effect.gen(function* test() {
+      const { app, names, registry, server } = yield* start([older]);
+      registry.set(app.deleting, { item: older, version: older.versions[0] });
+
+      server.change([newer, older]);
+      registry.set(app.selection, { id: newer.id, version: null });
+      yield* TestClock.adjust("2 seconds");
+      const target = registry.get(app.deleting);
+      assert.strictEqual(target?.item.id, older.id);
+
+      if (target) {
+        registry.set(app.remove, { item: target.item, version: null });
+      }
+
+      yield* TestClock.adjust("1 millis");
+
+      assert.deepStrictEqual(names(), ["newer.txt"]);
+      assert.isNull(registry.get(app.deleting));
+    })
+  );
+
+  it.effect("stops asking when that version is gone", () =>
+    Effect.gen(function* test() {
+      const koma = withVersions(older, { number: 2 });
+      const { app, registry, server } = yield* start([koma]);
+      registry.set(app.deleting, { item: koma, version: koma.versions[0] });
+
+      server.change([withVersions(older)]);
+      yield* TestClock.adjust("2 seconds");
+      assert.isNotNull(registry.get(app.deleting));
+
+      const { ...fields } = koma;
+      const second = koma.versions[1] ?? koma.versions[0];
+      server.change([new Item({ ...fields, versions: [second] })]);
+      yield* TestClock.adjust("2 seconds");
+      assert.isNull(registry.get(app.deleting));
+    })
+  );
+
+  it.effect("spares a version that arrived after the question", () =>
+    Effect.gen(function* test() {
+      const { app, registry, server } = yield* start([older]);
+      server.change([withVersions(older, { number: 2 })]);
+      registry.set(app.remove, { item: older, version: null });
+      yield* TestClock.adjust("1 millis");
+
+      assert.deepStrictEqual(
+        server.items.map(({ versions }) => versions.map((each) => each.number)),
+        [[2]]
+      );
+      assert.strictEqual(registry.get(app.notice)?.text, "older.txt deleted");
+    })
+  );
+
+  it.effect("goes on polling when a change gets no answer", () =>
+    Effect.gen(function* test() {
+      const { app, names, registry, server } = yield* start([older]);
+      server.stalled = true;
+      registry.set(app.setKept, { id: older.id, kept: true });
+      server.change([newer, older]);
+      yield* TestClock.adjust("12 seconds");
+
+      assert.deepStrictEqual(names(), ["newer.txt", "older.txt"]);
+      assert.strictEqual(registry.get(app.notice)?.tone, "problem");
+    })
+  );
+
+  it.effect("does not poll when it starts in the background", () =>
+    Effect.gen(function* test() {
+      const { server } = yield* start([], () => Effect.void, {
+        active: false,
+      });
+
+      yield* TestClock.adjust("10 seconds");
+
+      assert.strictEqual(server.lists, 0);
     })
   );
 });
@@ -239,7 +376,7 @@ describe("keep and delete", () => {
   it.effect("deletes a file, says so, and clears the message", () =>
     Effect.gen(function* test() {
       const { app, names, registry } = yield* start([fileItem("a", "a.txt")]);
-      registry.set(app.remove, fileItem("a", "a.txt"));
+      registry.set(app.remove, { item: fileItem("a", "a.txt"), version: null });
       yield* TestClock.adjust("1 millis");
 
       assert.deepStrictEqual(names(), []);
@@ -248,7 +385,7 @@ describe("keep and delete", () => {
       yield* TestClock.adjust("2 seconds");
       assert.isNull(registry.get(app.notice));
 
-      registry.set(app.remove, fileItem("a", "a.txt"));
+      registry.set(app.remove, { item: fileItem("a", "a.txt"), version: null });
       yield* TestClock.adjust("1 millis");
 
       assert.strictEqual(
@@ -305,7 +442,142 @@ describe("search", () => {
   );
 });
 
+describe("search results", () => {
+  const match = new Match({
+    after: "",
+    before: "the ",
+    box: null,
+    hit: "timeout",
+    page: null,
+    source: "text",
+  });
+
+  const hitOn = (id: string, version = 1) =>
+    new SearchHit({ itemId: ItemId.make(id), matches: [match], version });
+
+  it.effect("hides results of earlier words", () =>
+    Effect.gen(function* test() {
+      const { app, names, registry, server } = yield* start([
+        fileItem("a", "a.txt"),
+      ]);
+
+      server.answers = () => [hitOn("a")];
+      registry.set(app.query, "timeout");
+      yield* TestClock.adjust("300 millis");
+      assert.deepStrictEqual(names(), ["a.txt"]);
+
+      registry.set(app.query, "other");
+      assert.deepStrictEqual(names(), []);
+      assert.strictEqual(registry.get(app.contents).places.length, 0);
+      assert.isTrue(registry.get(app.contents).search.pending);
+    })
+  );
+
+  it.effect("describes the version that matched, not the newest", () =>
+    Effect.gen(function* test() {
+      const koma = withVersions(fileItem("koma", "old-name.txt", 3), {
+        addedBy: "you",
+        createdAt: now,
+        fileName: "new-name.txt",
+        from: "iPad",
+        number: 2,
+      });
+
+      const { app, registry, server } = yield* start([koma]);
+      server.answers = () => [hitOn("koma")];
+      registry.set(app.query, "timeout");
+      yield* TestClock.adjust("300 millis");
+
+      const { groups, tabs } = registry.get(app.contents);
+      assert.strictEqual(groups[0]?.name, "Monday 21 December");
+      assert.strictEqual(groups[0]?.entries[0]?.version.number, 1);
+      assert.deepStrictEqual(
+        tabs.map(({ label }) => label),
+        ["All machines", "sietch"]
+      );
+      assert.strictEqual(registry.get(app.selected)?.version.number, 1);
+
+      registry.set(app.filters, { ...noFilters, addedBy: "you" });
+      assert.strictEqual(registry.get(app.contents).total, 0);
+    })
+  );
+});
+
 describe("adding", () => {
+  it.effect("does not bring back a file deleted before the answer", () =>
+    Effect.gen(function* test() {
+      const { app, names, registry, sends, server } = yield* start([]);
+
+      server.lateness = Effect.sync(() => {
+        server.change([]);
+      }).pipe(Effect.andThen(Effect.sleep("3 seconds")));
+
+      registry.set(app.addFiles, [file("a.txt", sends)]);
+      registry.set(app.addPasted, "https://ratstack.sh/systems");
+      yield* TestClock.adjust("10 seconds");
+
+      assert.deepStrictEqual(registry.get(app.transfers), []);
+      assert.deepStrictEqual(names(), []);
+    })
+  );
+
+  it.effect("offers the picked file, or every file with that name", () =>
+    Effect.gen(function* test() {
+      const { app, registry, sends } = yield* start([
+        fileItem("newer", "same.txt"),
+        fileItem("older", "same.txt", 2),
+      ]);
+
+      const offered = () => {
+        registry.set(app.clashes, []);
+        registry.set(app.addFiles, [file("same.txt", sends)]);
+
+        return registry
+          .get(app.clashes)
+          .flatMap(({ items }) => items.map(({ id }) => String(id)));
+      };
+
+      assert.deepStrictEqual(offered(), ["newer", "older"]);
+      registry.set(app.selection, { id: ItemId.make("older"), version: null });
+      assert.deepStrictEqual(offered(), ["older"]);
+    })
+  );
+
+  it.effect("is unfinished until every file is sent or dismissed", () =>
+    Effect.gen(function* test() {
+      const { app, registry, sends } = yield* start([fileItem("a", "a.txt")]);
+      const unfinished = () => registry.get(app.unfinished);
+
+      registry.set(app.addFiles, [file("a.txt", sends)]);
+      assert.isTrue(unfinished());
+      registry.set(app.clashes, []);
+      assert.isFalse(unfinished());
+
+      registry.set(app.addFiles, [file("b.txt", sends)]);
+      assert.isTrue(unfinished());
+      yield* TestClock.adjust("1 millis");
+      assert.isFalse(unfinished());
+    })
+  );
+
+  it.effect("lets go of a file once it is sent", () =>
+    Effect.gen(function* test() {
+      const { app, registry, sends } = yield* start([]);
+      const sent = file("a.txt", sends);
+
+      const holders = () =>
+        [...registry.getNodes().values()].filter((node) =>
+          Option.toArray(node.valueOption())
+            .flat(Number.POSITIVE_INFINITY)
+            .includes(sent)
+        ).length;
+
+      registry.set(app.addFiles, [sent]);
+      yield* TestClock.adjust("1 millis");
+      assert.strictEqual(holders(), 0);
+    })
+  );
+
   it.effect("uploads a new file and says so", () =>
     Effect.gen(function* test() {
       const { app, names, registry, sends } = yield* start([]);
@@ -330,13 +602,16 @@ describe("adding", () => {
         const clashes = registry.get(app.clashes);
 
         assert.deepStrictEqual(
-          clashes.map((clash) => clash.asVersion),
-          [false]
+          clashes.map(({ versionOf }) => versionOf),
+          [null]
         );
 
         registry.set(
           app.settleClashes,
-          clashes.map((clash) => ({ ...clash, asVersion }))
+          clashes.map((clash) => ({
+            ...clash,
+            versionOf: asVersion ? (clash.items[0]?.id ?? null) : null,
+          }))
         );
         yield* TestClock.adjust("1 millis");
 
@@ -368,7 +643,7 @@ describe("adding", () => {
       blocked = false;
 
       if (failed) {
-        registry.set(app.retryTransfer, failed);
+        registry.set(app.retryTransfer, failed.key);
       }
 
       yield* TestClock.adjust("1 millis");
@@ -388,7 +663,7 @@ describe("adding", () => {
       assert.strictEqual(server.uploads.size, 1);
 
       if (transfer) {
-        registry.set(app.cancelTransfer, transfer);
+        registry.set(app.cancelTransfer, transfer.key);
       }
 
       yield* TestClock.adjust("1 millis");

@@ -85,6 +85,7 @@ export const browserPlatform = (): Platform => {
   const { origin } = window.location;
 
   return {
+    active: document.visibilityState === "visible",
     copy,
     layer: Carryall.layer(origin).pipe(
       Layer.provideMerge(FetchHttpClient.layer)

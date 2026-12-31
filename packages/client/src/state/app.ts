@@ -1,13 +1,14 @@
-import type { Item, ItemId } from "@carryall/contracts/domain";
+import type { Item, ItemId, Version } from "@carryall/contracts/domain";
 import { filePath } from "@carryall/contracts/routes";
-import { Effect } from "effect";
+import { Effect, Option } from "effect";
 import { HttpClient, HttpClientRequest } from "effect/http";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import { Carryall } from "../api.ts";
 import { newestVersion } from "../view/files.ts";
-import type { Filters } from "../view/listing.ts";
+import type { Entry, Filters } from "../view/listing.ts";
 import {
+  entryOf,
   findItem,
   fromMachine,
   groupByDay,
@@ -17,7 +18,6 @@ import {
   railDays,
   recentSince,
 } from "../view/listing.ts";
-import type { Found } from "../view/search.ts";
 import { foundFiles, foundPlaces } from "../view/search.ts";
 import { createItems } from "./items.ts";
 import { createNotices } from "./notices.ts";
@@ -30,6 +30,17 @@ export interface Selection {
   readonly version: number | null;
 }
 
+export interface Chosen {
+  readonly item: Item;
+  readonly version: Version;
+}
+
+interface Automatic {
+  readonly filters: Filters;
+  readonly id: ItemId;
+  readonly words: string;
+}
+
 const nothingSelected: Selection = { id: null, version: null };
 
 const textPreviewBytes = 200_000;
@@ -38,12 +49,18 @@ export const createApp = (platform: Platform) => {
   const { origin, place } = platform;
   const runtime = Atom.runtime(platform.layer);
   const notices = createNotices(runtime);
-  const items = createItems(runtime, notices);
+  const items = createItems(runtime, notices, platform.active);
   const search = createSearch(runtime, items);
-  const transfers = createTransfers(runtime, platform, items, notices);
-
   const filters = Atom.make<Filters>(noFilters).pipe(Atom.keepAlive);
   const selection = Atom.make(nothingSelected).pipe(Atom.keepAlive);
+
+  const transfers = createTransfers(
+    runtime,
+    platform,
+    items,
+    notices,
+    selection
+  );
 
   const contents = Atom.make((get) => {
     const known = get(items.listing).items;
@@ -53,33 +70,34 @@ export const createApp = (platform: Platform) => {
     const searching = words !== "";
     const answer = get(search.answer);
 
-    const { hits, words: answered } = AsyncResult.getOrElse(answer, () => ({
+    const latest = AsyncResult.getOrElse(answer, () => ({
       hits: [],
       words: "",
     }));
 
-    const found = searching ? foundFiles(known, hits) : [];
+    const hits = latest.words === words ? latest.hits : [];
 
     const inPlace = inView(
-      searching ? found.map(({ item }) => item) : known,
+      searching
+        ? foundFiles(known, hits)
+        : known.map((item) => entryOf(item, newestVersion(item))),
       wanted,
       searching ? 0 : recentSince(now)
     );
 
     const shown = fromMachine(inPlace, wanted.from);
     const groups = groupByDay(place, shown, now);
-    const shownIds = new Set(shown.map(({ id }) => id));
 
     return {
-      found: new Map<ItemId, Found>(found.map((each) => [each.item.id, each])),
       groups,
-      places: searching
-        ? foundPlaces(shown, hits).filter(({ item }) => shownIds.has(item.id))
-        : [],
+      places: foundPlaces(
+        shown.map(({ item }) => item),
+        hits
+      ),
       rail: railDays(place, groups, wanted.kept, now),
       search: {
         failed: searching && AsyncResult.isFailure(answer),
-        pending: searching && answered !== words,
+        pending: searching && latest.words !== words,
         words,
       },
       tabs: machineTabs(inPlace, wanted.from),
@@ -87,30 +105,91 @@ export const createApp = (platform: Platform) => {
     };
   });
 
-  const selected = Atom.make((get) => {
-    const { id, version } = get(selection);
-    const { found, groups } = get(contents);
+  const entries = Atom.make((get) =>
+    get(contents).groups.flatMap((group) => group.entries)
+  );
 
-    const item: Item | null =
-      id === null
-        ? (groups[0]?.items[0] ?? null)
-        : findItem(get(items.listing).items, id);
+  const automatic = Atom.make((get): Automatic | null => {
+    const shown = get(entries);
+    const wanted = get(filters);
+    const words = get(search.words);
+    const previous = Option.getOrNull(get.self<Automatic | null>());
+
+    if (
+      previous?.filters === wanted &&
+      previous.words === words &&
+      shown.some(({ item }) => item.id === previous.id)
+    ) {
+      return previous;
+    }
+
+    const [first] = shown;
+
+    return first ? { filters: wanted, id: first.item.id, words } : null;
+  });
+
+  const opened = Atom.make<ItemId | null>(null).pipe(Atom.keepAlive);
+
+  const openItem = Atom.writable(
+    (get) => get(opened),
+    (context, id: ItemId | null) => {
+      context.set(opened, id);
+
+      if (id !== null && context.get(selection).id !== id) {
+        context.set(selection, { id, version: null });
+      }
+    }
+  );
+
+  const selected = Atom.make((get): Entry | null => {
+    const known = get(items.listing).items;
+    const picked = get(selection);
+    const pickedItem = findItem(known, picked.id);
+
+    if (
+      pickedItem === null &&
+      picked.id !== null &&
+      picked.id === get(opened)
+    ) {
+      return null;
+    }
+
+    const item = pickedItem ?? findItem(known, get(automatic)?.id ?? null);
 
     if (item === null) {
       return null;
     }
 
-    const match = found.get(item.id) ?? null;
-    const wanted = version ?? match?.version.number;
+    const entry =
+      get(entries).find((each) => each.item.id === item.id) ??
+      entryOf(item, newestVersion(item));
 
-    return {
-      item,
-      match: match?.match ?? null,
-      version:
-        item.versions.find(({ number }) => number === wanted) ??
-        newestVersion(item),
-    };
+    const version =
+      pickedItem &&
+      item.versions.find(({ number }) => number === picked.version);
+
+    return !version || version.number === entry.version.number
+      ? entry
+      : entryOf(item, version);
   });
+
+  const asked = Atom.make<Chosen | null>(null).pipe(Atom.keepAlive);
+
+  const deleting = Atom.writable(
+    (get) => {
+      const target = get(asked);
+      const item = findItem(get(items.listing).items, target?.item.id ?? null);
+
+      return item?.versions.some(
+        ({ number }) => number === target?.version.number
+      ) === true
+        ? target
+        : null;
+    },
+    (context, target: Chosen | null) => {
+      context.set(asked, target);
+    }
+  );
 
   const setQuery = Atom.writable(
     (get) => get(search.query),
@@ -173,10 +252,12 @@ export const createApp = (platform: Platform) => {
     ...transfers,
     contents,
     copyLink,
+    deleting,
     device,
     filters,
     notice: notices.notice,
     noticeExpiry: notices.expiry,
+    openItem,
     openPlace,
     origin,
     place,

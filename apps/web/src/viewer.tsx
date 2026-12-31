@@ -1,4 +1,4 @@
-import type { App } from "@carryall/client/state/app";
+import type { App, Chosen } from "@carryall/client/state/app";
 import type { Region } from "@carryall/client/view/crop";
 import type { Preview } from "@carryall/client/view/files";
 import { pictureOf, previewOf } from "@carryall/client/view/files";
@@ -10,7 +10,6 @@ import { ChevronLeft, ChevronRight, X } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { iconButton, Modal } from "./controls.tsx";
-import type { Chosen } from "./details.tsx";
 import { DownloadButton } from "./details.tsx";
 import { useApp } from "./hooks.ts";
 import { Highlight } from "./picture.tsx";
@@ -110,7 +109,9 @@ const Contents = ({
   const src = pictureOf(item, version, page);
   const onThisPage = match?.page === null || match?.page === page;
 
-  return src === null ? null : (
+  return src === null ? (
+    <p className="text-dim m-auto">This file has no preview.</p>
+  ) : (
     <FullPicture
       box={onThisPage ? (match?.box ?? null) : null}
       label={preview === "pages" ? `${item.name}, page ${page}` : item.name}

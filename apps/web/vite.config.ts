@@ -12,7 +12,7 @@ export default defineConfig({
     proxy: {
       "/api": server,
       "/f/": server,
-      "^/[a-z0-9-]+/latest$": server,
+      "^/(?:i/)?[\\w-]+/latest$": server,
     },
     strictPort: true,
   },

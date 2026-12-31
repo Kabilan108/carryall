@@ -1,7 +1,8 @@
 import type { Item, Match, SearchHit } from "@carryall/contracts/domain";
 
-import type { FileType } from "./files.ts";
-import { newestFirst } from "./files.ts";
+import { previewOf, typeOf } from "./files.ts";
+import type { Entry } from "./listing.ts";
+import { entryOf } from "./listing.ts";
 
 export interface Segment {
   readonly hit: boolean;
@@ -9,24 +10,17 @@ export interface Segment {
   readonly text: string;
 }
 
-export interface Found {
-  readonly item: Item;
-  readonly match: Match | null;
-  readonly version: Item["versions"][number];
-}
-
-const escapeForPattern = (word: string): string =>
-  word.replaceAll(/[\\^$.*+?()[\]{}|/-]/gu, String.raw`\$&`);
+const separators = /[^\p{L}\p{M}\p{N}]+/u;
 
 export const markWords = (text: string, query: string): readonly Segment[] => {
-  const words = query.split(/\s+/u).filter((word) => word !== "");
+  const words = query.split(separators).filter((word) => word !== "");
 
   if (words.length === 0) {
     return [{ hit: false, start: 0, text }];
   }
 
   const pattern = new RegExp(
-    `(?<![\\p{L}\\p{N}])(?:${words.map(escapeForPattern).join("|")})`,
+    `(?<![\\p{L}\\p{M}\\p{N}])(?:${words.join("|")})`,
     "giu"
   );
 
@@ -55,49 +49,38 @@ export const markWords = (text: string, query: string): readonly Segment[] => {
 
 const inContents = (match: Match): boolean => match.source !== "name";
 
-const locate = (
-  items: ReadonlyMap<string, Item>,
-  hit: SearchHit
-): Omit<Found, "match"> | null => {
-  const item = items.get(hit.itemId);
-
-  const version =
-    item &&
-    (item.versions.find(({ number }) => number === hit.version) ??
-      newestFirst(item)[0]);
-
-  return item && version ? { item, version } : null;
-};
-
-export const foundFiles = (
+const findEntry = (
   items: readonly Item[],
-  hits: readonly SearchHit[]
-): readonly Found[] => {
-  const byId = new Map<string, Item>(items.map((item) => [item.id, item]));
+  { itemId, version }: SearchHit
+): Entry | null => {
+  const item = items.find(({ id }) => id === itemId);
+  const matched = item?.versions.find(({ number }) => number === version);
 
-  return hits.flatMap((hit) => {
-    const file = locate(byId, hit);
-
-    return file
-      ? [{ ...file, match: hit.matches.find(inContents) ?? null }]
-      : [];
-  });
+  return item && matched ? entryOf(item, matched) : null;
 };
 
 export const foundPlaces = (
   items: readonly Item[],
   hits: readonly SearchHit[]
-): readonly Found[] => {
-  const byId = new Map<string, Item>(items.map((item) => [item.id, item]));
+): readonly Entry[] =>
+  hits.flatMap((hit) => {
+    const entry = findEntry(items, hit);
 
-  return hits.flatMap((hit) => {
-    const file = locate(byId, hit);
-
-    return file
-      ? hit.matches.filter(inContents).map((match) => ({ ...file, match }))
-      : [];
+    return hit.matches.flatMap((match, place) =>
+      entry && inContents(match) ? [{ ...entry, match, place }] : []
+    );
   });
-};
+
+export const foundFiles = (
+  items: readonly Item[],
+  hits: readonly SearchHit[]
+): readonly Entry[] =>
+  hits.flatMap((hit) => {
+    const entry = findEntry(items, hit);
+    const [place] = foundPlaces(items, [hit]);
+
+    return entry ? [place ?? entry] : [];
+  });
 
 export const whereLabel = (match: Match): string => {
   if (match.page !== null) {
@@ -107,14 +90,20 @@ export const whereLabel = (match: Match): string => {
   return match.source === "image" ? "Text in image" : "Text in file";
 };
 
-export const openLabel = (type: FileType, match: Match | null): string => {
+export const openLabel = ({ item, match, version }: Entry): string => {
+  const type = typeOf(item, version);
+
+  if (type === "link") {
+    return "Open page";
+  }
+
+  if (previewOf(item, version) === "none") {
+    return "Download";
+  }
+
   if (match !== null && match.page !== null) {
     return `Open page ${match.page}`;
   }
 
-  if (type === "image") {
-    return "Open image";
-  }
-
-  return type === "link" ? "Open page" : "Open file";
+  return type === "image" ? "Open image" : "Open file";
 };

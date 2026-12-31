@@ -28,8 +28,11 @@ import {
   typeOf,
   webAddress,
 } from "./files.ts";
+import type { Entry, Target } from "./listing.ts";
 import {
+  entryOf,
   groupByDay,
+  isTarget,
   inView,
   machineTabs,
   noFilters,
@@ -38,7 +41,14 @@ import {
   sameName,
 } from "./listing.ts";
 import { Pasted, readPasted } from "./pasted.ts";
-import { foundFiles, foundPlaces, markWords, whereLabel } from "./search.ts";
+import { edgeScroll } from "./rail.ts";
+import {
+  foundFiles,
+  foundPlaces,
+  markWords,
+  openLabel,
+  whereLabel,
+} from "./search.ts";
 import { sentLabel, sizeLabel } from "./sizes.ts";
 import type { Sample } from "./transfers.ts";
 import { addSample, transferLabels } from "./transfers.ts";
@@ -112,7 +122,11 @@ const pdfWith = (pageCount: number | null) => {
   ];
 };
 
-const ids = (items: readonly Item[]) => items.map(({ id }) => String(id));
+const newest = (items: readonly Item[]) =>
+  items.map((each) => entryOf(each, newestVersion(each)));
+
+const ids = (entries: readonly Entry[]) =>
+  entries.map((entry) => String(entry.item.id));
 
 const matchOn = (page: number, source: Match["source"] = "pdf") =>
   new Match({
@@ -137,6 +151,20 @@ const every = (millis: number, bytes: number, count: number) => {
   }
 
   return samples;
+};
+
+const linkTexts = (versions: Item["versions"]) => {
+  const named = item("0f3c9a71-aaaa", versions);
+
+  return linksOf(named, newestVersion(named), "https://carryall.ts.net").map(
+    ({ text, url }) => [text, url]
+  );
+};
+
+const openLabelOf = (fields: Partial<Item>, fileName: string) => {
+  const only = version(1, 0, { fileName });
+
+  return openLabel(entryOf(item("a", [only], fields), only));
 };
 
 describe("days", () => {
@@ -243,6 +271,14 @@ describe("files", () => {
     ]);
   });
 
+  it("offers the moving link without an alias once there are versions", () => {
+    assert.strictEqual(linkTexts([version(1, 0)]).length, 1);
+    assert.deepStrictEqual(linkTexts([version(2, 0), version(1, 1)])[1], [
+      "carryall/i/0f3c9a71…/latest",
+      "https://carryall.ts.net/i/0f3c9a71-aaaa/latest",
+    ]);
+  });
+
   it("uses small images as their own thumbnail until one is ready", () => {
     const png = { fileName: "a.png", mediaType: "image/png" };
 
@@ -302,9 +338,18 @@ describe("expiry", () => {
       version(1, 9, { expiresAt: now + dayMillis }),
     ]);
 
-    assert.strictEqual(groupNote(london, [koma], now), "Deletes on 7 January");
-    assert.strictEqual(groupNote(london, [old], now), "Deletes in 5 days");
-    assert.strictEqual(groupNote(london, [old, renewed], now), "");
+    assert.strictEqual(
+      groupNote(london, [koma.versions[0]], now),
+      "Deletes on 7 January"
+    );
+    assert.strictEqual(
+      groupNote(london, old.versions, now),
+      "Deletes in 5 days"
+    );
+    assert.strictEqual(
+      groupNote(london, [...old.versions, ...renewed.versions], now),
+      ""
+    );
   });
 });
 
@@ -323,19 +368,19 @@ describe("listing", () => {
   const all = [koma, photo, kept, released];
 
   it("keeps old kept files out of Recent but never hides an expiring one", () => {
-    assert.deepStrictEqual(ids(inView(all, noFilters, recentSince(now))), [
-      "koma",
-      "photo",
-      "released",
-    ]);
-    assert.deepStrictEqual(ids(inView(all, { ...noFilters, kept: true }, 0)), [
-      "kept",
-    ]);
+    assert.deepStrictEqual(
+      ids(inView(newest(all), noFilters, recentSince(now))),
+      ["koma", "photo", "released"]
+    );
+    assert.deepStrictEqual(
+      ids(inView(newest(all), { ...noFilters, kept: true }, 0)),
+      ["kept"]
+    );
   });
 
   it("counts machines and hides empty ones", () => {
     assert.deepStrictEqual(
-      machineTabs([koma, photo], null).map(({ count, label }) => [
+      machineTabs(newest([koma, photo]), null).map(({ count, label }) => [
         label,
         count,
       ]),
@@ -349,7 +394,10 @@ describe("listing", () => {
 
   it("keeps the chosen machine when it empties", () => {
     assert.deepStrictEqual(
-      machineTabs([koma], "iPad").map(({ count, label }) => [label, count]),
+      machineTabs(newest([koma]), "iPad").map(({ count, label }) => [
+        label,
+        count,
+      ]),
       [
         ["All machines", 1],
         ["iPad", 0],
@@ -360,10 +408,9 @@ describe("listing", () => {
 
   it("groups by day, newest first", () => {
     assert.deepStrictEqual(
-      groupByDay(london, [photo, koma, kept], now).map(({ items, name }) => [
-        name,
-        ids(items),
-      ]),
+      groupByDay(london, newest([photo, koma, kept]), now).map(
+        ({ entries, name }) => [name, ids(entries)]
+      ),
       [
         ["Today", ["koma"]],
         ["Yesterday", ["photo"]],
@@ -375,14 +422,14 @@ describe("listing", () => {
   it("puts all fourteen days on the rail, and only used days for kept files", () => {
     const recent = railDays(
       london,
-      groupByDay(london, [koma, photo, released], now),
+      groupByDay(london, newest([koma, photo, released]), now),
       false,
       now
     );
 
     const onlyKept = railDays(
       london,
-      groupByDay(london, [kept], now),
+      groupByDay(london, newest([kept]), now),
       true,
       now
     );
@@ -396,9 +443,12 @@ describe("listing", () => {
     );
   });
 
-  it("finds a file with the same name", () => {
-    assert.strictEqual(sameName(all, "koma-release.apk")?.id, koma.id);
-    assert.isNull(sameName(all, "other.apk"));
+  it("finds every file with the same name", () => {
+    assert.deepStrictEqual(sameName([koma, kept], "koma-release.apk"), [
+      koma,
+      kept,
+    ]);
+    assert.deepStrictEqual(sameName(all, "other.apk"), []);
   });
 });
 
@@ -443,9 +493,53 @@ describe("search", () => {
       marked("home-screen.png", "scr HOME"),
       "[home]-[scr]een.png"
     );
-    assert.strictEqual(marked("a (b).txt", "(b"), "a [(b]).txt");
+    assert.strictEqual(marked("a (b).txt", "(b"), "a ([b]).txt");
+    assert.strictEqual(marked("a-b.txt", "a-b"), "[a]-[b].txt");
     assert.strictEqual(marked("untimed", "time"), "untimed");
     assert.strictEqual(marked("anything", " "), "anything");
+  });
+
+  it.each(
+    "! \" # $ % & ' ( ) * + , - . / : ; < = > ? @ [ \\ ] ^ _ ` { | } ~".split(
+      " "
+    )
+  )("accepts %s in a search", (sign) => {
+    assert.strictEqual(marked("hello world", sign), "hello world");
+    assert.strictEqual(
+      marked("hello world", `hel${sign}wor`),
+      "[hel]lo [wor]ld"
+    );
+  });
+
+  it("keeps a place when other results arrive before it", () => {
+    const other = item("other", [version(1, 0)]);
+    const last: Target = { item: manual.id, place: 2, version: 1 };
+
+    const later = foundPlaces(
+      [other, manual],
+      [
+        new SearchHit({ itemId: other.id, matches: [matchOn(1)], version: 1 }),
+        ...hits,
+      ]
+    );
+
+    assert.strictEqual(later.findIndex(isTarget(last)), 2);
+  });
+
+  it("drops a hit whose version is gone", () => {
+    const [hit] = hits;
+    const newer = item("manual", [version(2, 0)]);
+
+    assert.deepStrictEqual(foundFiles([newer], hit ? [hit] : []), []);
+  });
+
+  it("only offers to open what can be shown", () => {
+    assert.strictEqual(
+      openLabelOf({ kind: "link", url: "https://a.example" }, "a.example"),
+      "Open page"
+    );
+    assert.strictEqual(openLabelOf({}, "backup.zip"), "Download");
+    assert.strictEqual(openLabelOf({}, "notes.md"), "Open file");
   });
 
   it("centres the crop on the match and fills the frame", () => {
@@ -481,6 +575,16 @@ describe("search", () => {
 
     assert.strictEqual(crop.left, 0);
     assert.strictEqual(crop.top, 0);
+  });
+});
+
+describe("edgeScroll", () => {
+  it("moves only near the ends, faster further out", () => {
+    assert.strictEqual(edgeScroll(200, 400) + 0, 0);
+    assert.strictEqual(edgeScroll(390, 400), 6);
+    assert.strictEqual(edgeScroll(900, 400), 8);
+    assert.strictEqual(edgeScroll(10, 400), -6);
+    assert.strictEqual(edgeScroll(-50, 400), -8);
   });
 });
 

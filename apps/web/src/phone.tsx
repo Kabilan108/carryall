@@ -1,22 +1,24 @@
+import type { Chosen } from "@carryall/client/state/app";
 import { closeCrop, wideCrop } from "@carryall/client/view/crop";
 import { plural } from "@carryall/client/view/days";
 import { versionDate } from "@carryall/client/view/expiry";
 import {
   downloadLabel,
+  nameOf,
   newestFirst,
-  newestVersion,
   previewOf,
   shorten,
   typeOf,
   versionAndSize,
 } from "@carryall/client/view/files";
-import type { Found } from "@carryall/client/view/search";
+import type { Entry, Target } from "@carryall/client/view/listing";
+import { entryOf, isTarget, targetOf } from "@carryall/client/view/listing";
 import { markWords, whereLabel } from "@carryall/client/view/search";
-import type { Item, ItemId } from "@carryall/contracts/domain";
+import type { ItemId } from "@carryall/contracts/domain";
 import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
 import { ArrowLeft, Plus, X } from "lucide-react";
 import type { ReactNode } from "react";
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 
 import { Uploads, useFilePicker } from "./adding.tsx";
 import {
@@ -29,7 +31,6 @@ import {
   SenderName,
 } from "./controls.tsx";
 import { MachineTabs } from "./desktop.tsx";
-import type { Chosen } from "./details.tsx";
 import {
   DeleteButton,
   DownloadButton,
@@ -40,7 +41,7 @@ import {
 import { useApp } from "./hooks.ts";
 import { Excerpt, Placeholder, Trouble } from "./list.tsx";
 import { MatchPicture, Picture } from "./picture.tsx";
-import { go, goBack, useRoute } from "./route.ts";
+import { go, goBack, useRoute, viewEntry } from "./route.ts";
 
 const pullToOpen = 50;
 
@@ -55,40 +56,36 @@ const Chips = (): ReactNode => (
 );
 
 const Tile = ({
-  item,
+  entry: { item, version },
   onPick,
   picked,
 }: {
-  readonly item: Item;
+  readonly entry: Entry;
   readonly onPick: (id: ItemId) => void;
   readonly picked: boolean;
-}): ReactNode => {
-  const version = newestVersion(item);
-
-  return (
-    <button
-      aria-label={item.name}
-      aria-pressed={picked}
-      className="group grid min-w-0 content-start text-left"
-      onClick={() => {
-        onPick(item.id);
-      }}
-      type="button"
-    >
-      <Picture
-        className="outline-amber mb-1.5 h-[82px] outline-offset-2 group-aria-pressed:outline-2"
-        item={item}
-        version={version}
-      />
-      <span className="text-note overflow-hidden font-medium whitespace-nowrap">
-        {shorten(item.name, 16)}
-      </span>
-      <small className="text-dim truncate text-[13px]/[21px]">
-        {version.from}
-      </small>
-    </button>
-  );
-};
+}): ReactNode => (
+  <button
+    aria-label={item.name}
+    aria-pressed={picked}
+    className="group grid min-w-0 content-start text-left"
+    onClick={() => {
+      onPick(item.id);
+    }}
+    type="button"
+  >
+    <Picture
+      className="outline-amber mb-1.5 h-[82px] outline-offset-2 group-aria-pressed:outline-2"
+      item={item}
+      version={version}
+    />
+    <span className="text-note overflow-hidden font-medium whitespace-nowrap">
+      {shorten(item.name, 16)}
+    </span>
+    <small className="text-dim truncate text-[13px]/[21px]">
+      {version.from}
+    </small>
+  </button>
+);
 
 const Home = ({ onAdd }: { readonly onAdd: () => void }): ReactNode => {
   const app = useApp();
@@ -119,22 +116,22 @@ const Home = ({ onAdd }: { readonly onAdd: () => void }): ReactNode => {
       </div>
       <Chips />
       <Trouble />
-      {!kept && <Uploads phone />}
+      <Uploads phone />
       {groups.length === 0 && <Placeholder onAdd={onAdd} phone />}
-      {groups.map(({ day, items, name }) => (
+      {groups.map(({ day, entries, name }) => (
         <section key={day}>
           <h2 className="bg-page sticky top-0 z-2 py-[9px] font-semibold">
             {name}
           </h2>
           <div className="grid grid-cols-3 gap-x-2.5 gap-y-3.5 pt-1 pb-3">
-            {items.map((item) => (
+            {entries.map((entry) => (
               <Tile
-                item={item}
-                key={item.id}
+                entry={entry}
+                key={entry.item.id}
                 onPick={(id) => {
                   select({ id, version: null });
                 }}
-                picked={item.id === selected?.item.id}
+                picked={entry.item.id === selected?.item.id}
               />
             ))}
           </div>
@@ -233,11 +230,11 @@ const BottomPanel = ({
 };
 
 const PhoneResult = ({
-  found: { item, match, version },
+  entry: { item, match, version },
   onOpen,
   words,
 }: {
-  readonly found: Found;
+  readonly entry: Entry;
   readonly onOpen: () => void;
   readonly words: string;
 }): ReactNode => {
@@ -257,7 +254,7 @@ const PhoneResult = ({
         version={version}
       />
       <span className="text-base/[22px] font-semibold">
-        <Marked segments={markWords(item.name, words)} />
+        <Marked segments={markWords(nameOf(item, version), words)} />
       </span>
       {match && (
         <span className="my-0.5 grid">
@@ -274,10 +271,14 @@ const PhoneResult = ({
   );
 };
 
-const SearchScreen = ({ onAdd }: { readonly onAdd: () => void }): ReactNode => {
+export const SearchScreen = ({
+  onAdd,
+}: {
+  readonly onAdd: () => void;
+}): ReactNode => {
   const app = useApp();
 
-  const { found, groups, places, search, total } = useAtomValue(app.contents);
+  const { groups, search, total } = useAtomValue(app.contents);
 
   if (search.words === "") {
     return (
@@ -286,11 +287,10 @@ const SearchScreen = ({ onAdd }: { readonly onAdd: () => void }): ReactNode => {
         <p className="text-dim text-base/6">
           Finds names, and text in files, images and PDFs.
         </p>
+        <Uploads phone />
       </>
     );
   }
-
-  const results = groups.flatMap(({ items }) => items);
 
   return (
     <>
@@ -301,27 +301,24 @@ const SearchScreen = ({ onAdd }: { readonly onAdd: () => void }): ReactNode => {
         <span>Newest first</span>
       </div>
       <Chips />
-      {results.length === 0 && <Placeholder onAdd={onAdd} phone />}
-      {results.map((item) => {
-        const result = found.get(item.id);
-
-        return (
-          result && (
-            <PhoneResult
-              found={result}
-              key={item.id}
-              onOpen={() => {
-                const at = places.findIndex(
-                  (place) => place.item.id === item.id
-                );
-
-                go(at === -1 ? { id: item.id } : { at, screen: "match" });
-              }}
-              words={search.words}
-            />
-          )
-        );
-      })}
+      <Uploads phone />
+      {groups.length === 0 && <Placeholder onAdd={onAdd} phone />}
+      {groups
+        .flatMap(({ entries }) => entries)
+        .map((entry) => (
+          <PhoneResult
+            entry={entry}
+            key={entry.item.id}
+            onOpen={() => {
+              go(
+                entry.match === null
+                  ? { id: entry.item.id }
+                  : { screen: "match", target: targetOf(entry) }
+              );
+            }}
+            words={search.words}
+          />
+        ))}
     </>
   );
 };
@@ -338,12 +335,12 @@ const BackButton = (): ReactNode => (
 );
 
 const MatchScreen = ({
-  at,
-  places,
+  target,
 }: {
-  readonly at: number;
-  readonly places: readonly Found[];
+  readonly target: Target | null;
 }): ReactNode => {
+  const { places } = useAtomValue(useApp().contents);
+  const at = places.findIndex(isTarget(target));
   const place = places[at];
 
   if (!place?.match) {
@@ -358,20 +355,26 @@ const MatchScreen = ({
   const { item, match, version } = place;
 
   const step = (by: number) => {
-    go({ at: at + by, screen: "match" }, "replace");
+    const next = places[at + by];
+
+    if (next) {
+      go({ screen: "match", target: targetOf(next) }, "replace");
+    }
   };
 
   return (
     <>
       <div className="flex h-13 items-center gap-1">
         <BackButton />
-        <h1 className="truncate font-semibold">{shorten(item.name, 26)}</h1>
+        <h1 className="truncate font-semibold">
+          {shorten(nameOf(item, version), 26)}
+        </h1>
       </div>
       <button
         aria-label={`View ${item.name}`}
         className="-mx-4 block w-[calc(100%+32px)]"
         onClick={() => {
-          go({ at: match.page, id: item.id, screen: "view" });
+          viewEntry(place);
         }}
         type="button"
       >
@@ -379,7 +382,6 @@ const MatchScreen = ({
           className={`w-full rounded-none ${match.box ? "h-[min(444px,52dvh)]" : "h-[200px]"}`}
           hitHeight={wideCrop}
           item={item}
-          key={at}
           match={match}
           version={version}
         />
@@ -545,7 +547,7 @@ const FileScreen = (): ReactNode => {
   );
 
   return (
-    <div className="motion-safe:animate-rise pb-11">
+    <div className="motion-safe:animate-rise pb-11" key={item.id}>
       <div className="flex h-13 items-center">
         <BackButton />
       </div>
@@ -557,7 +559,7 @@ const FileScreen = (): ReactNode => {
             aria-label={`View ${item.name}`}
             className="shrink-0"
             onClick={() => {
-              go({ id: item.id, screen: "view" });
+              viewEntry(entryOf(item, version));
             }}
             type="button"
           >
@@ -566,7 +568,7 @@ const FileScreen = (): ReactNode => {
         )}
         <div className="min-w-0">
           <h1 className="text-[19px]/[26px] font-semibold wrap-anywhere">
-            {shorten(item.name, 40)}
+            {shorten(nameOf(item, version), 40)}
           </h1>
           <p className="text-dim">
             {versionAndSize(item, version)}, {ago(version.createdAt)}
@@ -595,11 +597,11 @@ const FileScreen = (): ReactNode => {
         <PhoneVersions item={item} version={version} />
       )}
       <h2 className="mt-[18px] mb-2 font-semibold">Links</h2>
-      <Links item={item} key={item.id} version={version} />
+      <Links item={item} version={version} />
       <div className="mt-4">
         <KeepSwitch item={item} version={version} />
       </div>
-      <DeleteButton item={item} onDeleted={goBack} version={version} />
+      <DeleteButton item={item} version={version} />
     </div>
   );
 };
@@ -607,7 +609,6 @@ const FileScreen = (): ReactNode => {
 export const Phone = (): ReactNode => {
   const app = useApp();
   const route = useRoute();
-  const { places } = useAtomValue(app.contents);
   const selected = useAtomValue(app.selected);
   const [query, setQuery] = useAtom(app.query);
   const [picker, chooseFiles] = useFilePicker();
@@ -615,6 +616,18 @@ export const Phone = (): ReactNode => {
   const showsMatch = !showsFile && route.screen === "match";
   const showsSearch = !showsFile && route.screen === "search";
   const showsHome = !showsFile && !showsMatch && !showsSearch;
+
+  useLayoutEffect(() => {
+    if (showsHome && query !== "") {
+      setQuery("");
+    }
+  }, [query, setQuery, showsHome]);
+
+  const openSearch = () => {
+    if (showsHome) {
+      go({ screen: "search" });
+    }
+  };
 
   return (
     <div className="flex h-dvh flex-col pt-[env(safe-area-inset-top)] text-[15px]/[21px]">
@@ -632,21 +645,30 @@ export const Phone = (): ReactNode => {
       </main>
       {(showsFile || showsMatch) && (
         <main className="scroll-hidden min-h-0 flex-1 overflow-y-auto px-4">
+          <Uploads phone />
           {showsFile ? (
             <FileScreen key={route.id} />
           ) : (
-            <MatchScreen at={route.at ?? 0} places={places} />
+            <MatchScreen
+              key={JSON.stringify(route.target)}
+              target={route.target}
+            />
           )}
         </main>
       )}
-      {showsHome && selected && <BottomPanel chosen={selected} />}
+      {showsHome && selected && (
+        <BottomPanel chosen={selected} key={selected.item.id} />
+      )}
       {(showsHome || showsSearch) && (
         <div
           className={`bg-panel flex gap-2.5 px-4 pt-2 pb-[max(16px,env(safe-area-inset-bottom))] ${showsSearch || !selected ? "border-line border-t" : ""}`}
         >
           <SearchField
             className="bg-page h-12 min-w-0 flex-1"
-            onChange={setQuery}
+            onChange={(text) => {
+              openSearch();
+              setQuery(text);
+            }}
             onClear={
               showsSearch
                 ? () => {
@@ -655,11 +677,7 @@ export const Phone = (): ReactNode => {
                   }
                 : null
             }
-            onFocus={() => {
-              if (showsHome) {
-                go({ screen: "search" });
-              }
-            }}
+            onFocus={openSearch}
             value={query}
           />
           <button

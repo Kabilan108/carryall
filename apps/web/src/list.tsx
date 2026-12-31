@@ -1,36 +1,40 @@
+import type { Chosen } from "@carryall/client/state/app";
 import { closeCrop } from "@carryall/client/view/crop";
 import {
   detailLabel,
   linksOf,
-  newestVersion,
+  nameOf,
+  previewOf,
   sizeOrType,
   typeNames,
   typeOf,
   versionAndSize,
 } from "@carryall/client/view/files";
-import type { DayGroup } from "@carryall/client/view/listing";
+import type { DayGroup, Entry } from "@carryall/client/view/listing";
 import { noFilters } from "@carryall/client/view/listing";
-import type { Found } from "@carryall/client/view/search";
 import { markWords, openLabel, whereLabel } from "@carryall/client/view/search";
-import type { Item, ItemId } from "@carryall/contracts/domain";
+import type { ItemId, Match } from "@carryall/contracts/domain";
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { Copy } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { iconButton, Marked, primary, quiet, SenderName } from "./controls.tsx";
-import { useTimeAgo } from "./details.tsx";
+import { FileAnchor, useTimeAgo } from "./details.tsx";
 import { useApp } from "./hooks.ts";
 import { MatchPicture, Picture } from "./picture.tsx";
 
 interface ItemProps {
-  readonly item: Item;
+  readonly entry: Entry;
   readonly onSelect: (id: ItemId) => void;
   readonly selected: boolean;
 }
 
-const Card = ({ item, onSelect, selected }: ItemProps): ReactNode => {
+const Card = ({
+  entry: { item, version },
+  onSelect,
+  selected,
+}: ItemProps): ReactNode => {
   const ago = useTimeAgo();
-  const version = newestVersion(item);
 
   return (
     <button
@@ -62,7 +66,7 @@ const Card = ({ item, onSelect, selected }: ItemProps): ReactNode => {
 const columns =
   "grid-cols-[60px_minmax(0,1fr)_84px_72px] @2xl:grid-cols-[60px_minmax(0,1fr)_84px_84px_72px]";
 
-const CopyButton = ({ item }: { readonly item: Item }): ReactNode => {
+const CopyButton = ({ item, version }: Chosen): ReactNode => {
   const { copyLink, origin } = useApp();
   const copy = useAtomSet(copyLink);
 
@@ -71,7 +75,7 @@ const CopyButton = ({ item }: { readonly item: Item }): ReactNode => {
       aria-label={`Copy link to ${item.name}`}
       className={iconButton}
       onClick={() => {
-        copy(linksOf(item, newestVersion(item), origin)[0].url);
+        copy(linksOf(item, version, origin)[0].url);
       }}
       type="button"
     >
@@ -81,70 +85,64 @@ const CopyButton = ({ item }: { readonly item: Item }): ReactNode => {
 };
 
 const Row = ({
-  item,
+  entry: { item, version },
   onSelect,
   selected,
   showsKept,
-}: ItemProps & { readonly showsKept: boolean }): ReactNode => {
-  const version = newestVersion(item);
-
-  return (
-    <div
-      className={`border-line hover:bg-panel grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-t ${selected ? "bg-panel" : ""}`}
+}: ItemProps & { readonly showsKept: boolean }): ReactNode => (
+  <div
+    className={`border-line hover:bg-panel grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-t ${selected ? "bg-panel" : ""}`}
+  >
+    <button
+      aria-pressed={selected}
+      className={`group text-dim grid h-15 items-center gap-3 text-left ${columns}`}
+      onClick={() => {
+        onSelect(item.id);
+      }}
+      type="button"
     >
-      <button
-        aria-pressed={selected}
-        className={`group text-dim grid h-15 items-center gap-3 text-left ${columns}`}
-        onClick={() => {
-          onSelect(item.id);
-        }}
-        type="button"
-      >
-        <Picture
-          className="outline-amber h-11 w-15 outline-offset-1 group-aria-pressed:outline-2"
-          item={item}
-          version={version}
-        />
-        <span className="text-ink grid pl-1">
-          <span className="truncate font-semibold">{item.name}</span>
-          <small className="text-note text-dim truncate">
-            {detailLabel(item, version)}
-            {item.kept && showsKept ? ", kept" : ""}
-          </small>
-        </span>
-        <span className="truncate">{version.from}</span>
-        <span className="hidden @2xl:block">
-          <SenderName addedBy={version.addedBy} />
-        </span>
-        <span className="text-right">{sizeOrType(item, version)}</span>
-      </button>
-      <CopyButton item={item} />
-    </div>
-  );
-};
+      <Picture
+        className="outline-amber h-11 w-15 outline-offset-1 group-aria-pressed:outline-2"
+        item={item}
+        version={version}
+      />
+      <span className="text-ink grid pl-1">
+        <span className="truncate font-semibold">{item.name}</span>
+        <small className="text-note text-dim truncate">
+          {detailLabel(item, version)}
+          {item.kept && showsKept ? ", kept" : ""}
+        </small>
+      </span>
+      <span className="truncate">{version.from}</span>
+      <span className="hidden @2xl:block">
+        <SenderName addedBy={version.addedBy} />
+      </span>
+      <span className="text-right">{sizeOrType(item, version)}</span>
+    </button>
+    <CopyButton item={item} version={version} />
+  </div>
+);
 
 const Result = ({
-  found: { item, match, version },
+  entry,
   onOpen,
   onSelect,
   selected,
   words,
-}: {
-  readonly found: Found;
-  readonly onOpen: (id: ItemId) => void;
-  readonly onSelect: (id: ItemId) => void;
-  readonly selected: boolean;
+}: ItemProps & {
+  readonly onOpen: (entry: Entry) => void;
   readonly words: string;
 }): ReactNode => {
   const { copyLink, origin } = useApp();
   const copy = useAtomSet(copyLink);
   const ago = useTimeAgo();
-  const type = typeOf(item, version);
+  const { item, match, version } = entry;
+  const name = nameOf(item, version);
 
   return (
     <div className="border-line grid grid-cols-[minmax(0,42%)_minmax(0,1fr)] gap-[22px] border-t py-3.5">
       <button
-        aria-label={`Select ${item.name}`}
+        aria-label={`Select ${name}`}
         aria-pressed={selected}
         className="group block"
         onClick={() => {
@@ -168,7 +166,7 @@ const Result = ({
           }}
           type="button"
         >
-          <Marked segments={markWords(item.name, words)} />
+          <Marked segments={markWords(name, words)} />
         </button>
         <span className="text-dim flex flex-wrap gap-x-3.5">
           <span>{sizeOrType(item, version)}</span>
@@ -178,20 +176,26 @@ const Result = ({
         </span>
         <p className="mt-3 grid text-base">
           <small className="text-note text-dim">
-            {match ? whereLabel(match) : typeNames[type]}
+            {match ? whereLabel(match) : typeNames[typeOf(item, version)]}
           </small>
           {match ? <Excerpt match={match} /> : "Matches the name"}
         </p>
         <span className="mt-auto flex flex-wrap gap-2 pt-2">
-          <button
-            className={quiet}
-            onClick={() => {
-              onOpen(item.id);
-            }}
-            type="button"
-          >
-            {openLabel(type, match)}
-          </button>
+          {previewOf(item, version) === "none" ? (
+            <FileAnchor className={quiet} item={item} version={version}>
+              {openLabel(entry)}
+            </FileAnchor>
+          ) : (
+            <button
+              className={quiet}
+              onClick={() => {
+                onOpen(entry);
+              }}
+              type="button"
+            >
+              {openLabel(entry)}
+            </button>
+          )}
           <button
             className={quiet}
             onClick={() => {
@@ -210,7 +214,7 @@ const Result = ({
 export const Excerpt = ({
   match: { after, before, hit },
 }: {
-  readonly match: NonNullable<Found["match"]>;
+  readonly match: Match;
 }): ReactNode => (
   <span className="line-clamp-3 wrap-anywhere">
     {before}
@@ -254,7 +258,6 @@ const DayHeading = ({
 );
 
 export const Days = ({
-  found,
   groups,
   kept,
   onOpen,
@@ -262,10 +265,9 @@ export const Days = ({
   selected,
   words,
 }: {
-  readonly found: ReadonlyMap<ItemId, Found>;
   readonly groups: readonly DayGroup[];
   readonly kept: boolean;
-  readonly onOpen: (id: ItemId) => void;
+  readonly onOpen: (entry: Entry) => void;
   readonly onSelect: (id: ItemId) => void;
   readonly selected: ItemId | null;
   readonly words: string;
@@ -283,36 +285,32 @@ export const Days = ({
         />
         {asCards && (
           <div className="grid grid-cols-[repeat(auto-fill,minmax(186px,1fr))] gap-x-4 gap-y-5">
-            {group.items.map((item) => (
+            {group.entries.map((entry) => (
               <Card
-                item={item}
-                key={item.id}
+                entry={entry}
+                key={entry.item.id}
                 onSelect={onSelect}
-                selected={item.id === selected}
+                selected={entry.item.id === selected}
               />
             ))}
           </div>
         )}
         {!asCards &&
-          group.items.map((item) => {
-            const result = found.get(item.id);
+          group.entries.map((entry) => {
+            const row = {
+              entry,
+              onSelect,
+              selected: entry.item.id === selected,
+            };
 
-            return result ? (
-              <Result
-                found={result}
-                key={item.id}
-                onOpen={onOpen}
-                onSelect={onSelect}
-                selected={item.id === selected}
-                words={words}
-              />
+            return words === "" ? (
+              <Row {...row} key={entry.item.id} showsKept={!kept} />
             ) : (
-              <Row
-                item={item}
-                key={item.id}
-                onSelect={onSelect}
-                selected={item.id === selected}
-                showsKept={!kept}
+              <Result
+                {...row}
+                key={entry.item.id}
+                onOpen={onOpen}
+                words={words}
               />
             );
           })}

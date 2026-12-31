@@ -1,4 +1,9 @@
-import type { Item, UploadId, UploadTarget } from "@carryall/contracts/domain";
+import type {
+  Item,
+  ItemId,
+  UploadId,
+  UploadTarget,
+} from "@carryall/contracts/domain";
 import { UploadTarget as Target } from "@carryall/contracts/domain";
 import type { Fiber } from "effect";
 import { Clock, Effect, Fiber as Fibers, Semaphore } from "effect";
@@ -28,9 +33,9 @@ export interface Transfer {
 }
 
 export interface NameClash {
-  readonly asVersion: boolean;
   readonly file: LocalFile;
-  readonly item: Item;
+  readonly items: readonly Item[];
+  readonly versionOf: ItemId | null;
 }
 
 const [NewItem, ExistingItem] = Target.members;
@@ -41,7 +46,8 @@ export const createTransfers = (
   runtime: Atom.AtomRuntime<Carryall | HttpClient.HttpClient>,
   platform: Platform,
   items: Items,
-  notices: Notices
+  notices: Notices,
+  selection: Atom.Atom<{ readonly id: ItemId | null }>
 ) => {
   const slots = Semaphore.makeUnsafe(atOnce);
   const running = new Map<number, Fiber.Fiber<void>>();
@@ -49,6 +55,10 @@ export const createTransfers = (
 
   const transfers = Atom.make<readonly Transfer[]>([]).pipe(Atom.keepAlive);
   const clashes = Atom.make<readonly NameClash[]>([]).pipe(Atom.keepAlive);
+
+  const unfinished = Atom.make(
+    (get) => get(transfers).length > 0 || get(clashes).length > 0
+  );
 
   const queued = (
     file: LocalFile,
@@ -69,11 +79,17 @@ export const createTransfers = (
   };
 
   const send = Effect.fnUntraced(function* send(
-    transfer: Transfer,
+    key: number,
     registry: AtomRegistry.AtomRegistry
   ) {
     const clock = yield* Clock.Clock;
-    const { file, key } = transfer;
+    const transfer = registry.get(transfers).find((each) => each.key === key);
+
+    if (transfer === undefined) {
+      return;
+    }
+
+    const { file } = transfer;
 
     const patch = (change: (current: Transfer) => Partial<Transfer>) => {
       registry.update(transfers, (all) =>
@@ -113,136 +129,156 @@ export const createTransfers = (
     );
 
     if (item !== null) {
-      yield* items.put(item);
+      yield* items.sync;
       registry.update(transfers, (all) =>
         all.filter((each) => each.key !== key)
       );
       yield* notices.announce(`${file.fileName} added`);
-      yield* items.sync;
     }
   });
 
-  const sendAll = Effect.fnUntraced(function* sendAll(
-    added: readonly Transfer[],
-    registry: AtomRegistry.AtomRegistry
-  ) {
-    registry.update(transfers, (all) => [
-      ...all.filter(({ key }) => !added.some((each) => each.key === key)),
-      ...added,
-    ]);
+  const run = runtime
+    .fn<readonly number[]>()(
+      (keys, get) =>
+        Effect.forEach(
+          keys,
+          Effect.fnUntraced(function* start(key) {
+            const fiber = yield* send(key, get.registry).pipe(
+              Semaphore.withPermit(slots),
+              Effect.forkChild
+            );
 
-    yield* Effect.forEach(
-      added,
-      Effect.fnUntraced(function* start(transfer) {
-        const fiber = yield* send(transfer, registry).pipe(
-          Semaphore.withPermit(slots),
-          Effect.forkChild
-        );
+            running.set(key, fiber);
+            yield* Fibers.await(fiber);
+            running.delete(key);
+          }),
+          { concurrency: "unbounded", discard: true }
+        ),
+      { concurrent: true }
+    )
+    .pipe(Atom.keepAlive);
 
-        running.set(transfer.key, fiber);
-        yield* Fibers.await(fiber);
-        running.delete(transfer.key);
-      }),
-      { concurrency: "unbounded", discard: true }
+  const enqueue = (
+    context: Atom.WriteContext<null>,
+    added: readonly Transfer[]
+  ) => {
+    context.set(transfers, [...context.get(transfers), ...added]);
+    context.set(
+      run,
+      added.map(({ key }) => key)
     );
-  });
+  };
 
-  const addFiles = runtime
-    .fn<readonly LocalFile[]>()(
-      (files, get) => {
-        const known = get.registry.get(items.listing).items;
-        const separate: Transfer[] = [];
-        const matching: NameClash[] = [];
+  const addFiles = Atom.writable(
+    () => null,
+    (context, files: readonly LocalFile[]) => {
+      const known = context.get(items.listing).items;
+      const picked = context.get(selection).id;
+      const separate: Transfer[] = [];
+      const matching: NameClash[] = [];
 
-        for (const file of files) {
-          const item = sameName(known, file.fileName);
+      for (const file of files) {
+        const same = sameName(known, file.fileName);
+        const pickedOnly = same.filter(({ id }) => id === picked);
 
-          if (item === null) {
-            separate.push(queued(file, "file", NewItem.make({})));
-          } else {
-            matching.push({ asVersion: false, file, item });
-          }
+        if (same.length === 0) {
+          separate.push(queued(file, "file", NewItem.make({})));
+        } else {
+          matching.push({
+            file,
+            items: pickedOnly.length === 0 ? same : pickedOnly,
+            versionOf: null,
+          });
         }
+      }
 
-        get.registry.update(clashes, (waiting) => [...waiting, ...matching]);
+      context.set(clashes, [...context.get(clashes), ...matching]);
+      enqueue(context, separate);
+    }
+  );
 
-        return sendAll(separate, get.registry);
-      },
-      { concurrent: true }
-    )
-    .pipe(Atom.keepAlive);
+  const settleClashes = Atom.writable(
+    () => null,
+    (context, settled: readonly NameClash[]) => {
+      context.set(clashes, []);
+      enqueue(
+        context,
+        settled.map(({ file, versionOf }) =>
+          queued(
+            file,
+            "file",
+            versionOf === null
+              ? NewItem.make({})
+              : ExistingItem.make({ id: versionOf })
+          )
+        )
+      );
+    }
+  );
 
-  const settleClashes = runtime
-    .fn<readonly NameClash[]>()(
-      (settled, get) => {
-        get.registry.set(clashes, []);
-
-        return sendAll(
-          settled.map(({ asVersion, file, item }) =>
-            queued(
-              file,
-              "file",
-              asVersion ? ExistingItem.make({ id: item.id }) : NewItem.make({})
-            )
-          ),
-          get.registry
-        );
-      },
-      { concurrent: true }
-    )
-    .pipe(Atom.keepAlive);
-
-  const addLink = Effect.fnUntraced(function* addLink(url: string) {
-    const api = yield* Carryall;
-
-    yield* items.put(
-      yield* api.items.addLink({
-        payload: { addedBy: "you", kept: false, url },
-      })
-    );
-
-    yield* notices.announce("Link added");
-    yield* items.sync;
-  }, Effect.catch(notices.complainAbout));
-
-  const addPasted = runtime
+  const addLink = runtime
     .fn<string>()(
-      (text, get) => {
-        const pasted = readPasted(text);
+      Effect.fnUntraced(function* addLink(url) {
+        const api = yield* Carryall;
 
-        return pasted === null
-          ? Effect.void
-          : Pasted.$match(pasted, {
-              Link: ({ url }) => addLink(url),
-              Text: ({ fileName, text: contents }) =>
-                sendAll(
-                  [
-                    queued(
-                      platform.textFile(fileName, contents),
-                      "text",
-                      NewItem.make({})
-                    ),
-                  ],
-                  get.registry
-                ),
-            });
-      },
+        yield* api.items.addLink({
+          payload: { addedBy: "you", kept: false, url },
+        });
+
+        yield* items.sync;
+        yield* notices.announce("Link added");
+      }, Effect.catch(notices.complainAbout)),
       { concurrent: true }
     )
     .pipe(Atom.keepAlive);
 
-  const retryTransfer = runtime
-    .fn<Transfer>()(
-      (transfer, get) =>
-        sendAll([{ ...transfer, problem: null }], get.registry),
-      { concurrent: true }
-    )
-    .pipe(Atom.keepAlive);
+  const addPasted = Atom.writable(
+    () => null,
+    (context, text: string) => {
+      const pasted = readPasted(text);
+
+      if (pasted === null) {
+        return;
+      }
+
+      Pasted.$match(pasted, {
+        Link: ({ url }) => {
+          context.set(addLink, url);
+        },
+        Text: ({ fileName, text: contents }) => {
+          enqueue(context, [
+            queued(
+              platform.textFile(fileName, contents),
+              "text",
+              NewItem.make({})
+            ),
+          ]);
+        },
+      });
+    }
+  );
+
+  const retryTransfer = Atom.writable(
+    () => null,
+    (context, key: number) => {
+      context.set(
+        transfers,
+        context
+          .get(transfers)
+          .map((each) => (each.key === key ? { ...each, problem: null } : each))
+      );
+      context.set(run, [key]);
+    }
+  );
 
   const cancelTransfer = runtime
-    .fn<Transfer>()(
-      Effect.fnUntraced(function* cancelTransfer({ key, uploadId }) {
+    .fn<number>()(
+      Effect.fnUntraced(function* cancelTransfer(key) {
         const fiber = running.get(key);
+
+        const uploadId = (yield* Atom.get(transfers)).find(
+          (each) => each.key === key
+        )?.uploadId;
 
         yield* Atom.update(transfers, (all) =>
           all.filter((each) => each.key !== key)
@@ -252,7 +288,7 @@ export const createTransfers = (
           yield* Fibers.interrupt(fiber);
         }
 
-        if (uploadId !== null) {
+        if (uploadId !== undefined && uploadId !== null) {
           const { uploads } = yield* Carryall;
 
           yield* uploads
@@ -272,5 +308,6 @@ export const createTransfers = (
     retryTransfer,
     settleClashes,
     transfers,
+    unfinished,
   };
 };

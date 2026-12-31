@@ -1,9 +1,11 @@
+import type { Chosen } from "@carryall/client/state/app";
 import { closeCrop } from "@carryall/client/view/crop";
 import { plural } from "@carryall/client/view/days";
 import { versionNote } from "@carryall/client/view/expiry";
 import {
   hasVersions,
   linksOf,
+  nameOf,
   newestFirst,
   previewOf,
   sizeOrType,
@@ -15,7 +17,7 @@ import type { ItemId, Match } from "@carryall/contracts/domain";
 import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
 import { Plus, X } from "lucide-react";
 import type { ReactNode } from "react";
-import { useRef } from "react";
+import { Fragment, useRef } from "react";
 
 import { Uploads, useFilePicker } from "./adding.tsx";
 import {
@@ -26,7 +28,6 @@ import {
   SearchField,
   SenderName,
 } from "./controls.tsx";
-import type { Chosen } from "./details.tsx";
 import {
   DeleteButton,
   DownloadButton,
@@ -39,7 +40,7 @@ import { useApp } from "./hooks.ts";
 import { Days, Placeholder, Trouble } from "./list.tsx";
 import { MatchPicture } from "./picture.tsx";
 import { Rail } from "./rail.tsx";
-import { go, useRoute } from "./route.ts";
+import { go, useRoute, viewEntry } from "./route.ts";
 
 const senders: readonly (readonly [string, Filters["addedBy"]])[] = [
   ["Anyone", null],
@@ -188,12 +189,12 @@ const Side = ({
   const app = useApp();
   const selected = useAtomValue(app.selected);
   const listing = useAtomValue(app.listing);
-  const { id } = useAtomValue(app.selection);
+  const open = useAtomValue(app.openItem);
   const copy = useAtomSet(app.copyLink);
   const ago = useTimeAgo();
 
   if (selected === null) {
-    return id !== null && listing.revision !== null ? (
+    return open !== null && listing.revision !== null ? (
       <div className="grid justify-items-start gap-3.5">
         <p className="font-semibold">This file is gone</p>
         <p className="text-dim -mt-3">It was deleted, or its 14 days ended.</p>
@@ -207,10 +208,10 @@ const Side = ({
   const { item, version } = selected;
 
   return (
-    <>
+    <Fragment key={item.id}>
       <Hero {...selected} onView={onView} />
       <h2 className="mt-3.5 text-lg/6 font-semibold wrap-anywhere">
-        {item.name}
+        {nameOf(item, version)}
       </h2>
       <p className="text-dim">
         {typeNames[typeOf(item, version)]}
@@ -245,13 +246,13 @@ const Side = ({
         <dd>{ago(version.createdAt)}</dd>
       </dl>
       <h3 className="mt-[18px] mb-2 font-semibold">Links</h3>
-      <Links item={item} key={item.id} version={version} />
+      <Links item={item} version={version} />
       {item.versions.length > 1 && <Versions item={item} version={version} />}
       <div className="mt-[18px]">
         <KeepSwitch item={item} version={version} />
       </div>
-      <DeleteButton item={item} onDeleted={onClosed} version={version} />
-    </>
+      <DeleteButton item={item} version={version} />
+    </Fragment>
   );
 };
 
@@ -267,6 +268,7 @@ export const Desktop = ({
   const contents = useAtomValue(app.contents);
   const filters = useAtomValue(app.filters);
   const selected = useAtomValue(app.selected);
+  const clearSelection = useAtomSet(app.selection);
   const [query, setQuery] = useAtom(app.query);
   const [picker, chooseFiles] = useFilePicker();
   const scroller = useRef<HTMLDivElement>(null);
@@ -278,17 +280,11 @@ export const Desktop = ({
   };
 
   const deselect = () => {
+    clearSelection({ id: null, version: null });
+
     if (route.id !== null) {
       go({}, "replace");
     }
-  };
-
-  const view = (id: ItemId) => {
-    go({
-      at: contents.found.get(id)?.match?.page ?? null,
-      id,
-      screen: "view",
-    });
   };
 
   const search = (text: string) => {
@@ -302,7 +298,7 @@ export const Desktop = ({
       onClosed={deselect}
       onView={() => {
         if (selected) {
-          view(selected.item.id);
+          viewEntry(selected);
         }
       }}
     />
@@ -357,17 +353,14 @@ export const Desktop = ({
           tabIndex={-1}
         >
           <Trouble />
-          {!filters.kept && contents.search.words === "" && (
-            <Uploads phone={false} />
-          )}
+          <Uploads phone={false} />
           {contents.groups.length === 0 ? (
             <Placeholder onAdd={chooseFiles} phone={false} />
           ) : (
             <Days
-              found={contents.found}
               groups={contents.groups}
               kept={filters.kept}
-              onOpen={view}
+              onOpen={viewEntry}
               onSelect={select}
               selected={drawer ? route.id : (selected?.item.id ?? null)}
               words={contents.search.words}

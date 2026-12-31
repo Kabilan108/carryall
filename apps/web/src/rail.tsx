@@ -1,8 +1,9 @@
 import { plural } from "@carryall/client/view/days";
 import type { RailDay } from "@carryall/client/view/listing";
+import { edgeScroll } from "@carryall/client/view/rail";
 import { useAtom, useAtomValue } from "@effect/atom-react";
-import type { KeyboardEvent, PointerEvent, ReactNode, RefObject } from "react";
-import { useEffect, useRef, useState } from "react";
+import type { KeyboardEvent, ReactNode, RefObject } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import { useApp } from "./hooks.ts";
 
@@ -44,6 +45,7 @@ const useDayInView = (
 
 interface Drag {
   readonly day: RailDay;
+  readonly from: number;
   readonly x: number;
   readonly y: number;
 }
@@ -109,7 +111,11 @@ export const Rail = ({
     ...(strip.current?.querySelectorAll<HTMLButtonElement>("button") ?? []),
   ];
 
-  const nearest = (y: number): RailDay | null => {
+  const nearest = (pointer: number): RailDay | null => {
+    const { bottom = 0, top: first = 0 } =
+      strip.current?.getBoundingClientRect() ?? {};
+
+    const y = Math.min(Math.max(pointer, first), bottom);
     let best: RailDay | null = null;
     let distance = Number.POSITIVE_INFINITY;
 
@@ -127,16 +133,51 @@ export const Rail = ({
   };
 
   const follow = (
-    { clientX, clientY }: PointerEvent,
+    x: number,
+    y: number,
+    from: number,
     behavior: "auto" | "instant"
   ) => {
-    const day = nearest(clientY);
+    const day = nearest(y);
 
     if (day) {
-      setDrag({ day, x: clientX, y: clientY });
+      setDrag({ day, from, x, y });
       jump(day.day, behavior);
     }
   };
+
+  const scrollAtEdge = useEffectEvent(() => {
+    const element = strip.current;
+
+    if (element && drag && Math.abs(drag.y - drag.from) > 4) {
+      const { height, top } = element.getBoundingClientRect();
+      const before = element.scrollTop;
+      element.scrollTop += edgeScroll(drag.y - top, height);
+
+      if (element.scrollTop !== before) {
+        follow(drag.x, drag.y, drag.from, "instant");
+      }
+    }
+  });
+
+  const dragging = drag !== null;
+
+  useEffect(() => {
+    let frame = 0;
+
+    const loop = () => {
+      scrollAtEdge();
+      frame = requestAnimationFrame(loop);
+    };
+
+    if (dragging) {
+      loop();
+    }
+
+    return () => {
+      cancelAnimationFrame(frame);
+    };
+  }, [dragging]);
 
   const stop = () => {
     setDrag(null);
@@ -191,11 +232,11 @@ export const Rail = ({
         onPointerCancel={stop}
         onPointerDown={(event) => {
           event.currentTarget.setPointerCapture(event.pointerId);
-          follow(event, "auto");
+          follow(event.clientX, event.clientY, event.clientY, "auto");
         }}
         onPointerMove={(event) => {
           if (drag) {
-            follow(event, "instant");
+            follow(event.clientX, event.clientY, drag.from, "instant");
           }
         }}
         onPointerUp={stop}

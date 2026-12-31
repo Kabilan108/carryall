@@ -14,13 +14,21 @@ export interface Listing {
   readonly revision: number | null;
 }
 
+export interface Removal {
+  readonly item: Item;
+  readonly version: number | null;
+}
+
 const pollEvery = "2 seconds";
+
+const patience = "10 seconds";
 
 const clockStep = 10_000;
 
 export const createItems = (
   runtime: Atom.AtomRuntime<Carryall | HttpClient.HttpClient>,
-  notices: Notices
+  notices: Notices,
+  startsActive: boolean
 ) => {
   const oneAtATime = Semaphore.makeUnsafe(1);
 
@@ -30,7 +38,7 @@ export const createItems = (
     revision: null,
   }).pipe(Atom.keepAlive);
 
-  const active = Atom.make(true).pipe(Atom.keepAlive);
+  const active = Atom.make(startsActive).pipe(Atom.keepAlive);
   const now = Atom.make(0).pipe(Atom.keepAlive);
 
   const fetchChanges = Effect.gen(function* fetchChanges() {
@@ -39,7 +47,7 @@ export const createItems = (
 
     const changes = yield* items
       .list({ query: revision === null ? {} : { since: revision } })
-      .pipe(Effect.timeout("10 seconds"));
+      .pipe(Effect.timeout(patience));
 
     yield* Atom.update(listing, (known) =>
       changes.items === null && known.problem === null
@@ -75,20 +83,9 @@ export const createItems = (
       : Effect.void
   );
 
-  const put = (item: Item) =>
-    Atom.update(listing, (known) => ({
-      ...known,
-      items: [item, ...known.items.filter(({ id }) => id !== item.id)],
-    }));
-
-  const drop = (id: ItemId) =>
-    Atom.update(listing, (known) => ({
-      ...known,
-      items: known.items.filter((item) => item.id !== id),
-    }));
-
   const change = <A, E extends Failure, R>(effect: Effect.Effect<A, E, R>) =>
     effect.pipe(
+      Effect.timeout(patience),
       Semaphore.withPermit(oneAtATime),
       Effect.andThen(sync),
       Effect.catch(notices.complainAbout)
@@ -100,9 +97,7 @@ export const createItems = (
         change(
           Effect.gen(function* requestKept() {
             const { items } = yield* Carryall;
-            yield* put(
-              yield* items.update({ params: { id }, payload: { kept } })
-            );
+            yield* items.update({ params: { id }, payload: { kept } });
           })
         ),
       { concurrent: true }
@@ -110,28 +105,22 @@ export const createItems = (
     .pipe(Atom.keepAlive);
 
   const remove = runtime
-    .fn<Item>()(
-      ({ id, name }) =>
+    .fn<Removal>()(
+      ({ item: { id, versions, ...item }, version }) =>
         change(
           Effect.gen(function* requestRemoval() {
             const { items } = yield* Carryall;
-            yield* items.remove({ params: { id } });
-            yield* drop(id);
-            yield* notices.announce(`${name} deleted`);
-          })
-        ),
-      { concurrent: true }
-    )
-    .pipe(Atom.keepAlive);
+            const number = versions.length === 1 ? versions[0].number : version;
 
-  const removeVersion = runtime
-    .fn<{ readonly id: ItemId; readonly number: number }>()(
-      (params) =>
-        change(
-          Effect.gen(function* requestVersionRemoval() {
-            const { items } = yield* Carryall;
-            yield* items.removeVersion({ params });
-            yield* notices.announce(`Version ${params.number} deleted`);
+            yield* number === null
+              ? items.remove({ params: { id } })
+              : items.removeVersion({ params: { id, number } });
+
+            yield* notices.announce(
+              number === null || versions.length === 1
+                ? `${item.name} deleted`
+                : `Version ${number} deleted`
+            );
           })
         ),
       { concurrent: true }
@@ -145,9 +134,7 @@ export const createItems = (
     listing,
     now,
     polling,
-    put,
     remove,
-    removeVersion,
     retry,
     setKept,
     sync,

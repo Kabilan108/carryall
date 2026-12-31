@@ -2,7 +2,7 @@ import type { Item, Version } from "@carryall/contracts/domain";
 
 import type { Place } from "./days.ts";
 import { dateName, dayOf, plural } from "./days.ts";
-import { hasVersions, newestVersion } from "./files.ts";
+import { hasVersions } from "./files.ts";
 
 const daysLeft = (place: Place, expiresAt: number, now: number): number =>
   Math.max(0, dayOf(place, expiresAt) - dayOf(place, now));
@@ -58,14 +58,12 @@ export const versionDate = (
 
 export const groupNote = (
   place: Place,
-  items: readonly Item[],
+  versions: readonly Version[],
   now: number
 ): string => {
   const expiries = new Set<number>();
 
-  for (const item of items) {
-    const { expiresAt } = newestVersion(item);
-
+  for (const { expiresAt } of versions) {
     if (expiresAt !== null) {
       expiries.add(dayOf(place, expiresAt));
     }

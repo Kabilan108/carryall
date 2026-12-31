@@ -1,3 +1,4 @@
+import type { Chosen } from "@carryall/client/state/app";
 import { timeAgo } from "@carryall/client/view/days";
 import { keepNote } from "@carryall/client/view/expiry";
 import type { FileLink } from "@carryall/client/view/files";
@@ -7,9 +8,10 @@ import {
   typeOf,
   webAddress,
 } from "@carryall/client/view/files";
-import type { Item, Version } from "@carryall/contracts/domain";
+import type { ItemId } from "@carryall/contracts/domain";
 import { filePath } from "@carryall/contracts/routes";
-import { useAtomSet, useAtomValue } from "@effect/atom-react";
+import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
+import { Option } from "effect";
 import { Copy, Download, ExternalLink, QrCode, Trash2 } from "lucide-react";
 import type { ReactNode } from "react";
 import { useState } from "react";
@@ -18,16 +20,43 @@ import { encode } from "uqr";
 import { dialogBox, Modal, primary, quiet } from "./controls.tsx";
 import { useApp } from "./hooks.ts";
 
-export interface Chosen {
-  readonly item: Item;
-  readonly version: Version;
-}
-
 export const useTimeAgo = (): ((at: number) => string) => {
   const { now, place } = useApp();
   const current = useAtomValue(now);
 
   return (at) => timeAgo(place, at, current);
+};
+
+export const FileAnchor = ({
+  children,
+  className,
+  item,
+  version,
+}: Chosen & {
+  readonly children: ReactNode;
+  readonly className: string;
+}): ReactNode => {
+  const address = webAddress(item);
+
+  return address === null ? (
+    <a
+      className={className}
+      download={version.fileName}
+      href={filePath(version.sha256, version.fileName)}
+      key={version.sha256}
+    >
+      {children}
+    </a>
+  ) : (
+    <a
+      className={className}
+      href={address}
+      rel="noopener noreferrer"
+      target="_blank"
+    >
+      {children}
+    </a>
+  );
 };
 
 export const DownloadButton = ({
@@ -39,37 +68,33 @@ export const DownloadButton = ({
   readonly className: string;
   readonly label?: string;
 }): ReactNode => {
-  const address = webAddress(item);
-  const text = label ?? downloadLabel(typeOf(item, version));
-
-  if (address !== null) {
-    return (
-      <a
-        className={`${primary} ${className}`}
-        href={address}
-        rel="noopener noreferrer"
-        target="_blank"
-      >
-        <ExternalLink aria-hidden className="size-[18px]" />
-        Open
-      </a>
-    );
-  }
+  const isLink = webAddress(item) !== null;
+  const Icon = isLink ? ExternalLink : Download;
 
   return (
-    <a
+    <FileAnchor
       className={`${primary} ${className}`}
-      download={version.fileName}
-      href={filePath(version.sha256, version.fileName)}
+      item={item}
+      version={version}
     >
-      <Download aria-hidden className="size-[18px]" />
-      {text}
-    </a>
+      <Icon aria-hidden className="size-[18px]" />
+      {isLink ? "Open" : (label ?? downloadLabel(typeOf(item, version)))}
+    </FileAnchor>
   );
 };
 
+const encodeQr = Option.liftThrowable((text: string) =>
+  encode(text, { border: 2 })
+);
+
 export const QrImage = ({ text }: { readonly text: string }): ReactNode => {
-  const { data, size } = encode(text, { border: 2 });
+  const code = encodeQr(text);
+
+  if (Option.isNone(code)) {
+    return <p>This link is too long for a QR code.</p>;
+  }
+
+  const { data, size } = code.value;
 
   const path = data
     .flatMap((row, y) =>
@@ -78,14 +103,17 @@ export const QrImage = ({ text }: { readonly text: string }): ReactNode => {
     .join("");
 
   return (
-    <svg
-      aria-label="QR code for this link"
-      className="size-28 shrink-0 rounded-md bg-white [shape-rendering:crispEdges]"
-      role="img"
-      viewBox={`0 0 ${size} ${size}`}
-    >
-      <path d={path} fill="#000" />
-    </svg>
+    <>
+      <svg
+        aria-label="QR code for this link"
+        className="size-28 shrink-0 rounded-md bg-white [shape-rendering:crispEdges]"
+        role="img"
+        viewBox={`0 0 ${size} ${size}`}
+      >
+        <path d={path} fill="#000" />
+      </svg>
+      <p>Scan with another of your devices to open this link.</p>
+    </>
   );
 };
 
@@ -123,7 +151,7 @@ export const Links = ({ item, version }: Chosen): ReactNode => {
     <>
       <div className="grid gap-px overflow-hidden rounded-lg">
         <div className="flex">
-          <LinkRow link={first} onCopy={copy} />
+          <LinkRow key={first.url} link={first} onCopy={copy} />
           <button
             aria-label="QR code"
             aria-pressed={showsCode}
@@ -144,7 +172,6 @@ export const Links = ({ item, version }: Chosen): ReactNode => {
       {showsCode && (
         <div className="text-dim mt-3 flex items-center gap-4">
           <QrImage text={first.url} />
-          <p>Scan with another of your devices to open this link.</p>
         </div>
       )}
     </>
@@ -180,75 +207,79 @@ export const KeepSwitch = ({ item, version }: Chosen): ReactNode => {
   );
 };
 
-export const DeleteButton = ({
-  item,
+export const DeleteButton = ({ item, version }: Chosen): ReactNode => {
+  const ask = useAtomSet(useApp().deleting);
+
+  return (
+    <button
+      className="text-dim hover:bg-raise hover:text-ink mt-3 -ml-2 inline-flex h-9 items-center gap-2 rounded-lg px-2 font-medium max-[700px]:h-12 pointer-coarse:min-h-11"
+      onClick={() => {
+        ask({ item, version });
+      }}
+      type="button"
+    >
+      <Trash2 aria-hidden className="size-[18px]" />
+      Delete
+    </button>
+  );
+};
+
+export const DeleteDialog = ({
   onDeleted,
-  version,
-}: Chosen & { readonly onDeleted: () => void }): ReactNode => {
+}: {
+  readonly onDeleted: (id: ItemId) => void;
+}): ReactNode => {
   const app = useApp();
   const remove = useAtomSet(app.remove);
-  const removeVersion = useAtomSet(app.removeVersion);
-  const [asking, setAsking] = useState(false);
-  const count = item.versions.length;
+  const [target, ask] = useAtom(app.deleting);
+
+  if (target === null) {
+    return null;
+  }
+
+  const { item, version } = target;
+  const several = item.versions.length > 1;
 
   const close = () => {
-    setAsking(false);
+    ask(null);
   };
 
   return (
-    <>
-      <button
-        className="text-dim hover:bg-raise hover:text-ink mt-3 -ml-2 inline-flex h-9 items-center gap-2 rounded-lg px-2 font-medium max-[700px]:h-12 pointer-coarse:min-h-11"
-        onClick={() => {
-          setAsking(true);
-        }}
-        type="button"
-      >
-        <Trash2 aria-hidden className="size-[18px]" />
-        Delete
-      </button>
-      {asking && (
-        <Modal
-          className={dialogBox}
-          label={`Delete ${item.name}`}
-          onClose={close}
+    <Modal className={dialogBox} label={`Delete ${item.name}`} onClose={close}>
+      <h2 className="text-lg font-semibold wrap-anywhere">
+        Delete {item.name}?
+      </h2>
+      <p className="text-dim mt-1">
+        Its links stop working. This can’t be undone.
+      </p>
+      <div className="mt-5 flex flex-wrap justify-end gap-2">
+        <button className={quiet} onClick={close} type="button">
+          Cancel
+        </button>
+        {several && (
+          <button
+            className={quiet}
+            onClick={() => {
+              close();
+              remove({ item, version: version.number });
+            }}
+            type="button"
+          >
+            Delete version {version.number}
+          </button>
+        )}
+        <button
+          className={`${primary} h-9 max-[700px]:h-12`}
+          onClick={() => {
+            close();
+            remove({ item, version: null });
+            onDeleted(item.id);
+          }}
+          type="button"
         >
-          <h2 className="text-lg font-semibold wrap-anywhere">
-            Delete {item.name}?
-          </h2>
-          <p className="text-dim mt-1">
-            Its links stop working. This can’t be undone.
-          </p>
-          <div className="mt-5 flex flex-wrap justify-end gap-2">
-            <button className={quiet} onClick={close} type="button">
-              Cancel
-            </button>
-            {count > 1 && (
-              <button
-                className={quiet}
-                onClick={() => {
-                  close();
-                  removeVersion({ id: item.id, number: version.number });
-                }}
-                type="button"
-              >
-                Delete version {version.number}
-              </button>
-            )}
-            <button
-              className={`${primary} h-9 max-[700px]:h-12`}
-              onClick={() => {
-                close();
-                remove(item);
-                onDeleted();
-              }}
-              type="button"
-            >
-              {count > 1 ? "Delete all versions" : "Delete"}
-            </button>
-          </div>
-        </Modal>
-      )}
-    </>
+          {several ? "Delete all versions" : "Delete"}
+        </button>
+      </div>
+    </Modal>
   );
 };

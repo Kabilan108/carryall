@@ -18,6 +18,7 @@ export interface LocalFile {
 }
 
 export interface Platform {
+  readonly active: boolean;
   readonly copy: (text: string) => Effect.Effect<void, CopyFailed>;
   readonly layer: Layer.Layer<Carryall | HttpClient.HttpClient>;
   readonly origin: string;

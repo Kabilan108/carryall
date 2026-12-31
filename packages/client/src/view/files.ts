@@ -1,13 +1,8 @@
-import type {
-  Alias,
-  Item,
-  Sender,
-  Sha256,
-  Version,
-} from "@carryall/contracts/domain";
+import type { Item, Sender, Sha256, Version } from "@carryall/contracts/domain";
 import {
   filePath,
-  latestPath,
+  itemPath,
+  newestPath,
   pagePath,
   thumbnailPath,
 } from "@carryall/contracts/routes";
@@ -92,6 +87,9 @@ export const newestVersion = (item: Item): Version => {
 
   return newest;
 };
+
+export const nameOf = (item: Item, version: Version): string =>
+  item.kind === "link" ? item.name : version.fileName;
 
 export const hasVersions = (item: Item): boolean =>
   item.versions.length > 1 || item.alias !== null;
@@ -203,10 +201,14 @@ const versionLink = (
   url: `${origin}${filePath(sha256, fileName)}`,
 });
 
-const newestLink = (origin: string, alias: Alias): FileLink => ({
+const newestLink = (origin: string, item: Item): FileLink => ({
   label: "Always the newest version",
-  text: `${shortHost(origin)}${latestPath(alias)}`,
-  url: `${origin}${latestPath(alias)}`,
+  text: `${shortHost(origin)}${
+    item.alias === null
+      ? `${itemPath(item.id).slice(0, 11)}…/latest`
+      : newestPath(item)
+  }`,
+  url: `${origin}${newestPath(item)}`,
 });
 
 export const linksOf = (
@@ -233,9 +235,7 @@ export const linksOf = (
     hasVersions(item) ? `Always version ${version.number}` : "Link"
   );
 
-  return item.alias === null
-    ? [exact]
-    : [exact, newestLink(origin, item.alias)];
+  return hasVersions(item) ? [exact, newestLink(origin, item)] : [exact];
 };
 
 export const shorten = (name: string, longest: number): string =>

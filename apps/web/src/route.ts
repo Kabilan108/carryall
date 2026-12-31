@@ -1,22 +1,32 @@
+import type { Entry, Target } from "@carryall/client/view/listing";
+import { targetOf } from "@carryall/client/view/listing";
 import { ItemId } from "@carryall/contracts/domain";
 import { itemPath } from "@carryall/contracts/routes";
 import { Option, Schema } from "effect";
 import { useSyncExternalStore } from "react";
 
-const Entry = Schema.Struct({
-  at: Schema.NullOr(Schema.Int),
+const Saved = Schema.Struct({
+  page: Schema.NullOr(Schema.Int),
   screen: Schema.Literals(["list", "search", "match", "view"]),
+  target: Schema.NullOr(
+    Schema.Struct({
+      item: ItemId,
+      place: Schema.NullOr(Schema.Int),
+      version: Schema.Int,
+    })
+  ),
 });
 
 export interface Route {
-  readonly at: number | null;
   readonly id: ItemId | null;
-  readonly screen: typeof Entry.Type.screen;
+  readonly page: number | null;
+  readonly screen: typeof Saved.Type.screen;
+  readonly target: Target | null;
 }
 
-const home: Route = { at: null, id: null, screen: "list" };
+const home: Route = { id: null, page: null, screen: "list", target: null };
 
-const readEntry = Schema.decodeUnknownOption(Entry);
+const readEntry = Schema.decodeUnknownOption(Saved);
 
 const read = (): Route => {
   const [, id] = /^\/i\/(?<id>[\w-]+)$/u.exec(window.location.pathname) ?? [];
@@ -69,20 +79,29 @@ export const go = (
   change: Partial<Route>,
   mode: "push" | "replace" = "push"
 ): void => {
-  const { at, id, screen } = { ...home, ...change };
+  const { id, ...entry } = { ...home, ...change };
   const path = id === null ? "/" : itemPath(id);
 
   if (mode === "push") {
-    window.history.pushState({ at, screen }, "", path);
+    window.history.pushState(entry, "", path);
   } else {
     window.history.replaceState(
-      window.history.state === null ? null : { at, screen },
+      window.history.state === null ? null : entry,
       "",
       path
     );
   }
 
   refresh();
+};
+
+export const viewEntry = (entry: Entry): void => {
+  go({
+    id: entry.item.id,
+    page: entry.match?.page ?? null,
+    screen: "view",
+    target: targetOf(entry),
+  });
 };
 
 export const forgetSearchScreens = (): void => {

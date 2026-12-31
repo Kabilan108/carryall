@@ -37,6 +37,8 @@ export class MemoryServer {
   readonly uploads = new Map<string, Reserved>();
   answers: ((words: string) => readonly SearchHit[]) | null = null;
   items: readonly Item[] = [];
+  lateness: Effect.Effect<void> = Effect.void;
+  stalled = false;
   lists = 0;
   refusing: string | null = null;
   revision = 1;
@@ -145,6 +147,10 @@ export class MemoryServer {
         .handle("get", ({ params }) => this.#find(params.id))
         .handle("update", ({ params, payload }) =>
           Effect.gen({ self: this }, function* update() {
+            if (this.stalled) {
+              return yield* Effect.never;
+            }
+
             const { ...item } = yield* this.#find(params.id);
             const now = yield* Clock.currentTimeMillis;
             const kept = payload.kept ?? item.kept;
@@ -186,6 +192,8 @@ export class MemoryServer {
                   this.#replace(
                     new Item({ ...item, versions: [first, ...rest] })
                   );
+                } else {
+                  this.change(this.items.filter(({ id }) => id !== item.id));
                 }
               })
             )
@@ -208,7 +216,8 @@ export class MemoryServer {
                 now,
                 payload.url
               )
-            )
+            ),
+            Effect.tap(() => this.lateness)
           )
         )
   );
@@ -239,7 +248,10 @@ export class MemoryServer {
             const now = yield* Clock.currentTimeMillis;
             this.uploads.delete(params.id);
 
-            return this.#add(upload, now, null);
+            const item = this.#add(upload, now, null);
+            yield* this.lateness;
+
+            return item;
           })
         )
         .handle("cancel", ({ params }) =>

@@ -1,5 +1,6 @@
 import { Carryall } from "@carryall/client/api";
 import { createApp } from "@carryall/client/state/app";
+import type { Transfer } from "@carryall/client/state/transfers";
 import { closeCrop } from "@carryall/client/view/crop";
 import { foundFiles } from "@carryall/client/view/search";
 import {
@@ -9,16 +10,23 @@ import {
   Match,
   SearchHit,
   Sha256,
+  UploadTarget,
   Version,
 } from "@carryall/contracts/domain";
-import { RegistryProvider } from "@effect/atom-react";
+import { RegistryContext, RegistryProvider } from "@effect/atom-react";
 import { assert, describe, it } from "@effect/vitest";
 import { DateTime, Effect, Layer } from "effect";
 import { FetchHttpClient } from "effect/http";
+import { AtomRegistry } from "effect/reactivity";
+import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
+import { PageBoundary } from "./boundary.tsx";
+import { Desktop } from "./desktop.tsx";
+import { QrImage } from "./details.tsx";
 import { AppContext } from "./hooks.ts";
 import { Days } from "./list.tsx";
+import { Phone, SearchScreen } from "./phone.tsx";
 import { Cropped } from "./picture.tsx";
 
 const manual = new Item({
@@ -64,11 +72,53 @@ const hit = new SearchHit({
   version: 2,
 });
 
+const page = new Item({
+  alias: null,
+  createdAt: 0,
+  id: ItemId.make("page"),
+  kept: false,
+  kind: "link",
+  name: "ratstack.sh/systems",
+  updatedAt: 0,
+  url: "https://ratstack.sh/systems",
+  versions: [
+    new Version({
+      addedBy: "you",
+      createdAt: 0,
+      expiresAt: null,
+      fileName: "ratstack.sh.txt",
+      from: "Pixel 9",
+      mediaType: "text/uri-list",
+      number: 1,
+      pageCount: null,
+      sha256: Sha256.make("b".repeat(64)),
+      size: 27,
+      thumbnail: "none",
+    }),
+  ],
+});
+
+const pageHit = new SearchHit({
+  itemId: page.id,
+  matches: [
+    new Match({
+      after: ".sh/systems",
+      before: "",
+      box: null,
+      hit: "ratstack",
+      page: null,
+      source: "name",
+    }),
+  ],
+  version: 1,
+});
+
 const ignore = () => {
   assert.isTrue(true);
 };
 
 const app = createApp({
+  active: false,
   copy: () => Effect.void,
   layer: Carryall.layer("http://carryall").pipe(
     Layer.provideMerge(FetchHttpClient.layer)
@@ -88,12 +138,14 @@ describe("search results", () => {
     <RegistryProvider>
       <AppContext value={app}>
         <Days
-          found={
-            new Map(
-              foundFiles([manual], [hit]).map((found) => [found.item.id, found])
-            )
-          }
-          groups={[{ day: 0, items: [manual], name: "Today", note: "" }]}
+          groups={[
+            {
+              day: 0,
+              entries: foundFiles([manual, page], [hit, pageHit]),
+              name: "Today",
+              note: "",
+            },
+          ]}
           kept={false}
           onOpen={ignore}
           onSelect={ignore}
@@ -112,6 +164,13 @@ describe("search results", () => {
     );
     assert.include(markup, "Open page 4");
     assert.match(markup, /relay <mark[^>]*>timeout<\/mark> set to 30 s/u);
+  });
+
+  it("opens a link result at its address", () => {
+    assert.match(
+      markup,
+      /<a [^>]*href="https:\/\/ratstack\.sh\/systems"[^>]*>Open page<\/a>/u
+    );
   });
 
   it("writes file names as text", () => {
@@ -135,5 +194,87 @@ describe("search results", () => {
       cropped,
       "height:1422px;left:-457.9px;top:-646.22px;width:1422px"
     );
+  });
+});
+
+const [NewItem] = UploadTarget.members;
+
+const failedUpload: Transfer = {
+  file: {
+    fileName: "nixos-sietch.iso",
+    mediaType: "application/octet-stream",
+    send: () => Effect.void,
+    size: 10,
+  },
+  key: 1,
+  kind: "file",
+  problem: "The connection dropped",
+  samples: [],
+  target: NewItem.make({}),
+  uploadId: null,
+};
+
+const render = (
+  children: ReactNode,
+  prepare: (registry: AtomRegistry.AtomRegistry) => void
+) => {
+  const registry = AtomRegistry.make();
+  prepare(registry);
+
+  return renderToStaticMarkup(
+    <RegistryContext value={registry}>
+      <AppContext value={app}>{children}</AppContext>
+    </RegistryContext>
+  );
+};
+
+describe("uploads", () => {
+  it.each([
+    ["Kept on a desktop", <Desktop key="desktop" layout="wide" />, true, ""],
+    [
+      "search on a desktop",
+      <Desktop key="desktop" layout="wide" />,
+      false,
+      "x",
+    ],
+    ["Kept on a phone", <Phone key="phone" />, true, ""],
+    ["search on a phone", <SearchScreen key="s" onAdd={ignore} />, false, "x"],
+  ])("stay visible in %s", (_, screen, kept, query) => {
+    const markup = render(screen, (registry) => {
+      registry.set(app.openPlace, kept);
+      registry.set(app.query, query);
+      registry.set(app.transfers, [failedUpload]);
+    });
+
+    assert.include(markup, "Uploading nixos-sietch.iso");
+    assert.include(markup, "The connection dropped");
+  });
+});
+
+describe("QrImage", () => {
+  it("says so when a link is too long", () => {
+    assert.include(
+      renderToStaticMarkup(
+        <QrImage text={`https://a.example/${"x".repeat(5000)}`} />
+      ),
+      "too long for a QR code"
+    );
+    assert.include(
+      renderToStaticMarkup(<QrImage text="https://a.example" />),
+      "<svg"
+    );
+  });
+});
+
+describe("PageBoundary", () => {
+  it("replaces a broken page with a message and a way back", () => {
+    const boundary = new PageBoundary({ children: "files" });
+    assert.strictEqual(boundary.render(), "files");
+
+    Object.assign(boundary.state, PageBoundary.getDerivedStateFromError());
+    const markup = renderToStaticMarkup(boundary.render());
+
+    assert.include(markup, "Something went wrong");
+    assert.include(markup, ">Reload</button>");
   });
 });

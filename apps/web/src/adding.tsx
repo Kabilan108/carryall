@@ -1,6 +1,8 @@
 import type { NameClash, Transfer } from "@carryall/client/state/transfers";
 import { atOnce } from "@carryall/client/state/transfers";
+import { newestVersion } from "@carryall/client/view/files";
 import { transferLabels } from "@carryall/client/view/transfers";
+import type { ItemId } from "@carryall/contracts/domain";
 import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
 import { ArrowUp, Upload } from "lucide-react";
@@ -8,6 +10,7 @@ import type { ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
 
 import { dialogBox, Modal, primary, quiet } from "./controls.tsx";
+import { useTimeAgo } from "./details.tsx";
 import { useApp } from "./hooks.ts";
 import { localFile } from "./platform.ts";
 
@@ -104,7 +107,7 @@ const Strip = ({
           <button
             className={quiet}
             onClick={() => {
-              retry(transfer);
+              retry(transfer.key);
             }}
             type="button"
           >
@@ -114,7 +117,7 @@ const Strip = ({
         <button
           className={quiet}
           onClick={() => {
-            cancel(transfer);
+            cancel(transfer.key);
           }}
           type="button"
         >
@@ -156,37 +159,54 @@ export const Uploads = ({ phone }: { readonly phone: boolean }): ReactNode => {
 };
 
 const ClashChoice = ({
-  clash,
+  clash: { file, items, versionOf },
   index,
   onChange,
 }: {
   readonly clash: NameClash;
   readonly index: number;
-  readonly onChange: (asVersion: boolean) => void;
-}): ReactNode => (
-  <fieldset className="border-line border-t py-3">
-    <legend className="float-left mb-1 w-full font-semibold wrap-anywhere">
-      {clash.file.fileName}
-    </legend>
-    {[false, true].map((asVersion) => (
-      <label
-        className="clear-both flex min-h-8 items-center gap-2.5 pointer-coarse:min-h-11"
-        key={String(asVersion)}
-      >
-        <input
-          checked={clash.asVersion === asVersion}
-          className="accent-amber size-[18px]"
-          name={`clash-${index}`}
-          onChange={() => {
-            onChange(asVersion);
-          }}
-          type="radio"
-        />
-        {asVersion ? "Add as new version" : "Add separately"}
-      </label>
-    ))}
-  </fieldset>
-);
+  readonly onChange: (versionOf: ItemId | null) => void;
+}): ReactNode => {
+  const ago = useTimeAgo();
+
+  const choice = (id: ItemId | null, label: string, note: string) => (
+    <label
+      className="clear-both flex min-h-8 items-center gap-2.5 pointer-coarse:min-h-11"
+      key={id}
+    >
+      <input
+        checked={versionOf === id}
+        className="accent-amber size-[18px]"
+        name={`clash-${index}`}
+        onChange={() => {
+          onChange(id);
+        }}
+        type="radio"
+      />
+      <span>
+        {label} <span className="text-dim">{note}</span>
+      </span>
+    </label>
+  );
+
+  return (
+    <fieldset className="border-line border-t py-3">
+      <legend className="float-left mb-1 w-full font-semibold wrap-anywhere">
+        {file.fileName}
+      </legend>
+      {choice(null, "Add separately", "")}
+      {items.map((item) => {
+        const { createdAt, from } = newestVersion(item);
+
+        return choice(
+          item.id,
+          "Add as new version",
+          `of the one from ${from}, ${ago(createdAt)}`
+        );
+      })}
+    </fieldset>
+  );
+};
 
 export const ClashDialog = (): ReactNode => {
   const app = useApp();
@@ -220,8 +240,8 @@ export const ClashDialog = (): ReactNode => {
               clash={clash}
               index={index}
               key={`${index} ${clash.file.fileName}`}
-              onChange={(asVersion) => {
-                setClashes(clashes.with(index, { ...clash, asVersion }));
+              onChange={(versionOf) => {
+                setClashes(clashes.with(index, { ...clash, versionOf }));
               }}
             />
           ))}
@@ -345,4 +365,24 @@ export const DropAndPaste = (): ReactNode => {
       </div>
     )
   );
+};
+
+export const LeaveWarning = (): ReactNode => {
+  const unfinished = useAtomValue(useApp().unfinished);
+
+  useEffect(() => {
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+    };
+
+    if (unfinished) {
+      window.addEventListener("beforeunload", warn);
+    }
+
+    return () => {
+      window.removeEventListener("beforeunload", warn);
+    };
+  }, [unfinished]);
+
+  return null;
 };

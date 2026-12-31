@@ -1,10 +1,13 @@
 import type { App } from "@carryall/client/state/app";
+import { findItem, isTarget } from "@carryall/client/view/listing";
 import { useAtomMount, useAtomSet, useAtomValue } from "@effect/atom-react";
 import type { ReactNode } from "react";
-import { useEffect } from "react";
+import { useEffect, useLayoutEffect } from "react";
 
-import { ClashDialog, DropAndPaste } from "./adding.tsx";
+import { ClashDialog, DropAndPaste, LeaveWarning } from "./adding.tsx";
+import { PageBoundary } from "./boundary.tsx";
 import { Desktop } from "./desktop.tsx";
+import { DeleteDialog } from "./details.tsx";
 import { AppContext, useApp, useLayout } from "./hooks.ts";
 import { Phone } from "./phone.tsx";
 import { go, goBack, useRoute } from "./route.ts";
@@ -14,19 +17,20 @@ const Background = (): ReactNode => {
   const app = useApp();
   const route = useRoute();
   const setActive = useAtomSet(app.active);
-  const select = useAtomSet(app.selection);
+  const open = useAtomSet(app.openItem);
   useAtomMount(app.polling);
   useAtomMount(app.noticeExpiry);
 
-  useEffect(() => {
-    select({ id: route.id, version: null });
-  }, [route.id, select]);
+  useLayoutEffect(() => {
+    open(route.id);
+  }, [open, route.id]);
 
   useEffect(() => {
     const update = () => {
       setActive(document.visibilityState === "visible");
     };
 
+    update();
     document.addEventListener("visibilitychange", update);
 
     return () => {
@@ -57,22 +61,44 @@ const Toast = (): ReactNode => {
 };
 
 const CurrentView = (): ReactNode => {
-  const selected = useAtomValue(useApp().selected);
-  const { at, id, screen } = useRoute();
+  const app = useApp();
+  const { items } = useAtomValue(app.listing);
+  const { places } = useAtomValue(app.contents);
+  const { id, page, screen, target } = useRoute();
+  const item = findItem(items, id);
+
+  const version = item?.versions.find(
+    ({ number }) => number === target?.version
+  );
 
   return (
     screen === "view" &&
-    selected?.item.id === id && (
+    item &&
+    version && (
       <Viewer
-        chosen={selected}
-        match={selected.match}
+        chosen={{ item, version }}
+        match={places.find(isTarget(target))?.match ?? null}
         onClose={goBack}
-        onPage={(page) => {
-          go({ at: page, id, screen }, "replace");
+        onPage={(next) => {
+          go({ id, page: next, screen, target }, "replace");
         }}
-        page={at ?? 1}
+        page={page ?? 1}
       />
     )
+  );
+};
+
+const Deleting = (): ReactNode => {
+  const { id } = useRoute();
+
+  return (
+    <DeleteDialog
+      onDeleted={(deleted) => {
+        if (deleted === id) {
+          goBack();
+        }
+      }}
+    />
   );
 };
 
@@ -83,12 +109,16 @@ const Screens = (): ReactNode => {
 };
 
 export const Page = ({ app }: { readonly app: App }): ReactNode => (
-  <AppContext value={app}>
-    <Background />
-    <Screens />
-    <CurrentView />
-    <ClashDialog />
-    <DropAndPaste />
-    <Toast />
-  </AppContext>
+  <PageBoundary>
+    <AppContext value={app}>
+      <Background />
+      <Screens />
+      <CurrentView />
+      <Deleting />
+      <ClashDialog />
+      <DropAndPaste />
+      <LeaveWarning />
+      <Toast />
+    </AppContext>
+  </PageBoundary>
 );
