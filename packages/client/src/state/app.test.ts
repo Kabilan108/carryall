@@ -228,10 +228,13 @@ describe("selection", () => {
       registry.set(app.selection, { id: ItemId.make("old"), version: null });
       assert.strictEqual(registry.get(app.selected)?.item.name, "old.txt");
 
-      registry.set(app.openItem, ItemId.make("gone"));
+      registry.set(app.openItem, {
+        id: ItemId.make("gone"),
+        previewing: false,
+      });
       assert.isNull(registry.get(app.selected));
 
-      registry.set(app.openItem, null);
+      registry.set(app.openItem, { id: null, previewing: false });
       assert.strictEqual(registry.get(app.selected)?.item.name, "new.txt");
     })
   );
@@ -266,12 +269,29 @@ describe("while the list changes", () => {
       const shown = () => registry.get(app.selected)?.version.number;
 
       registry.set(app.selection, { id: koma.id, version: 1 });
-      registry.set(app.openItem, koma.id);
+      registry.set(app.openItem, { id: koma.id, previewing: false });
       assert.strictEqual(shown(), 1);
 
-      registry.set(app.openItem, null);
+      registry.set(app.openItem, { id: null, previewing: false });
       assert.strictEqual(shown(), 1);
       assert.strictEqual(registry.get(app.selected)?.item.id, koma.id);
+    })
+  );
+
+  it.effect("keeps the chosen version while another file is previewed", () =>
+    Effect.gen(function* test() {
+      const koma = withVersions(older, { number: 2 });
+      const { app, registry } = yield* start([newer, koma]);
+      const shown = registry.get(app.openItem);
+      assert.isNull(shown);
+
+      registry.set(app.openItem, { id: koma.id, previewing: false });
+      registry.set(app.selection, { id: koma.id, version: 1 });
+      registry.set(app.openItem, { id: newer.id, previewing: true });
+      registry.set(app.openItem, { id: koma.id, previewing: false });
+
+      assert.strictEqual(registry.get(app.selected)?.item.id, koma.id);
+      assert.strictEqual(registry.get(app.selected)?.version.number, 1);
     })
   );
 
@@ -340,6 +360,20 @@ describe("while the list changes", () => {
 
       assert.deepStrictEqual(names(), ["newer.txt", "older.txt"]);
       assert.strictEqual(registry.get(app.notice)?.tone, "problem");
+    })
+  );
+
+  it.effect("never runs a change it has given up on", () =>
+    Effect.gen(function* test() {
+      const { app, registry, server } = yield* start([newer, older]);
+      server.stalled = true;
+      server.stalledList = true;
+      registry.set(app.setKept, { id: older.id, kept: true });
+      yield* TestClock.adjust("3 seconds");
+      registry.set(app.remove, { item: newer, version: null });
+      yield* TestClock.adjust("1 minute");
+
+      assert.strictEqual(server.items.length, 2);
     })
   );
 
@@ -562,6 +596,37 @@ describe("search results", () => {
       assert.strictEqual(registry.get(app.contents).total, 0);
     })
   );
+
+  it.effect(
+    "shows the first result when a filter excludes the picked one",
+    () =>
+      Effect.gen(function* test() {
+        const koma = withVersions(fileItem("koma", "koma.txt"), {
+          from: "iPad",
+          number: 2,
+        });
+
+        const photo = withVersions(fileItem("photo", "photo.txt", 1), {
+          from: "Pixel 9",
+          number: 2,
+        });
+
+        const { app, registry, server } = yield* start([koma, photo]);
+        server.answers = () => [hitOn("koma"), hitOn("photo", 2)];
+        registry.set(app.query, "timeout");
+        yield* TestClock.adjust("300 millis");
+        registry.set(app.openItem, { id: koma.id, previewing: false });
+
+        registry.set(app.filters, { ...noFilters, from: "Pixel 9" });
+
+        assert.strictEqual(registry.get(app.selected)?.item.id, photo.id);
+        assert.isNull(registry.get(app.openItem));
+
+        registry.set(app.openItem, { id: photo.id, previewing: false });
+        registry.set(app.filters, noFilters);
+        assert.strictEqual(registry.get(app.selected)?.item.id, photo.id);
+      })
+  );
 });
 
 describe("adding", () => {
@@ -711,6 +776,42 @@ describe("adding", () => {
 
       assert.deepStrictEqual(names(), ["a.txt"]);
       assert.deepStrictEqual(registry.get(app.transfers), []);
+    })
+  );
+
+  it.effect("knows which uploads are sending after a retry", () =>
+    Effect.gen(function* test() {
+      const { app, registry } = yield* start([]);
+      const full = new TransferFailed({ cause: "full", status: 507 });
+
+      const sending = () =>
+        registry
+          .get(app.transfers)
+          .map(({ file: { fileName }, sending: active }) => [fileName, active]);
+
+      registry.set(app.addFiles, [file("a", () => Effect.fail(full))]);
+      yield* TestClock.adjust("1 millis");
+
+      registry.set(
+        app.addFiles,
+        ["b", "c", "d"].map((name) => file(name, () => Effect.never))
+      );
+      yield* TestClock.adjust("1 millis");
+
+      const [failed] = registry.get(app.transfers);
+
+      if (failed) {
+        registry.set(app.retryTransfer, failed.key);
+      }
+
+      yield* TestClock.adjust("1 millis");
+
+      assert.deepStrictEqual(sending(), [
+        ["a", false],
+        ["b", true],
+        ["c", true],
+        ["d", true],
+      ]);
     })
   );
 

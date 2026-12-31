@@ -196,7 +196,7 @@ const BottomPanel = ({
       style={{ paddingBottom: 12 + (pull ?? 0) }}
     >
       <button
-        aria-label={`Open ${item.name}`}
+        aria-label={`Open ${nameOf(item, version)}`}
         className="relative grid h-6 w-full place-items-center after:absolute after:-top-2.5 after:h-11 after:w-32"
         onClick={open}
         type="button"
@@ -212,7 +212,7 @@ const BottomPanel = ({
           <Picture className="h-11 w-15" item={item} version={version} />
           <span className="grid min-w-0">
             <span className="truncate font-semibold">
-              {shorten(item.name, 24)}
+              {shorten(nameOf(item, version), 24)}
             </span>
             <small className="text-dim text-note truncate">
               {versionAndSize(item, version)}
@@ -378,7 +378,7 @@ const MatchScreen = ({
         </h1>
       </div>
       <button
-        aria-label={`View ${item.name}`}
+        aria-label={`View ${nameOf(item, version)}`}
         className="-mx-4 block w-[calc(100%+32px)]"
         onClick={() => {
           viewEntry(place);
@@ -563,7 +563,7 @@ const FileScreen = (): ReactNode => {
           picture
         ) : (
           <button
-            aria-label={`View ${item.name}`}
+            aria-label={`View ${nameOf(item, version)}`}
             className="shrink-0"
             onClick={() => {
               viewEntry(entryOf(item, version));

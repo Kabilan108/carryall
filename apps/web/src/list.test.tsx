@@ -21,14 +21,16 @@ import { AtomRegistry } from "effect/reactivity";
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
+import { Uploads } from "./adding.tsx";
 import { PageBoundary } from "./boundary.tsx";
 import { Desktop } from "./desktop.tsx";
-import { QrImage } from "./details.tsx";
+import { DeleteDialog, QrImage } from "./details.tsx";
 import { AppContext } from "./hooks.ts";
 import { Days, Waiting } from "./list.tsx";
 import { Phone, SearchScreen } from "./phone.tsx";
 import { Cropped } from "./picture.tsx";
 import { Sheet } from "./sheet.tsx";
+import { Viewer } from "./viewer.tsx";
 
 const manual = new Item({
   alias: null,
@@ -211,6 +213,7 @@ const failedUpload: Transfer = {
   kind: "file",
   problem: "The connection dropped",
   samples: [],
+  sending: false,
   target: NewItem.make({}),
   uploadId: null,
 };
@@ -249,6 +252,74 @@ describe("uploads", () => {
 
     assert.include(markup, "Uploading nixos-sietch.iso");
     assert.include(markup, "The connection dropped");
+  });
+});
+
+const upload = (key: number, fileName: string, sending: boolean) => ({
+  ...failedUpload,
+  file: { ...failedUpload.file, fileName },
+  key,
+  problem: null,
+  sending,
+});
+
+describe("upload strips", () => {
+  it("show every upload that is sending, whatever its place", () => {
+    const markup = render(<Uploads phone={false} />, (registry) => {
+      registry.set(app.transfers, [
+        upload(1, "a.iso", false),
+        upload(2, "b.iso", true),
+        upload(3, "c.iso", true),
+        upload(4, "d.iso", true),
+      ]);
+    });
+
+    assert.notInclude(markup, "Uploading a.iso");
+    assert.include(markup, "Uploading d.iso");
+    assert.include(markup, "1 more waiting");
+  });
+});
+
+describe("an older version", () => {
+  it("keeps its own name in the preview and the delete question", () => {
+    const [{ ...newest }] = manual.versions;
+    const { ...fields } = manual;
+
+    const version = new Version({
+      ...newest,
+      fileName: "old-name.pdf",
+      number: 1,
+    });
+
+    const item = new Item({
+      ...fields,
+      name: "new-name.pdf",
+      versions: [new Version({ ...newest, fileName: "new-name.pdf" }), version],
+    });
+
+    const markup = render(
+      <>
+        <Viewer
+          chosen={{ item, version }}
+          match={null}
+          onClose={ignore}
+          onPage={ignore}
+          page={1}
+        />
+        <DeleteDialog onDeleted={ignore} />
+      </>,
+      (registry) => {
+        registry.set(app.listing, {
+          items: [item],
+          problem: null,
+          revision: 1,
+        });
+        registry.set(app.deleting, { item, version });
+      }
+    );
+
+    assert.include(markup, "Delete old-name.pdf?");
+    assert.notInclude(markup, "new-name.pdf");
   });
 });
 

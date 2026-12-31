@@ -85,8 +85,8 @@ export const createItems = (
 
   const change = <A, E extends Failure, R>(effect: Effect.Effect<A, E, R>) =>
     effect.pipe(
-      Effect.timeout(patience),
       Semaphore.withPermit(oneAtATime),
+      Effect.timeout(patience),
       Effect.andThen(sync),
       Effect.catch(notices.complainAbout)
     );

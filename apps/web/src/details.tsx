@@ -5,6 +5,7 @@ import type { FileLink } from "@carryall/client/view/files";
 import {
   downloadLabel,
   linksOf,
+  nameOf,
   typeOf,
   webAddress,
 } from "@carryall/client/view/files";
@@ -245,9 +246,13 @@ export const DeleteDialog = ({
   };
 
   return (
-    <Modal className={dialogBox} label={`Delete ${item.name}`} onClose={close}>
+    <Modal
+      className={dialogBox}
+      label={`Delete ${nameOf(item, version)}`}
+      onClose={close}
+    >
       <h2 className="text-lg font-semibold wrap-anywhere">
-        Delete {item.name}?
+        Delete {nameOf(item, version)}?
       </h2>
       <p className="text-dim mt-1">
         Its links stop working. This can’t be undone.

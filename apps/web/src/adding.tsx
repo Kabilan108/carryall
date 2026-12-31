@@ -1,5 +1,4 @@
 import type { NameClash, Transfer } from "@carryall/client/state/transfers";
-import { atOnce } from "@carryall/client/state/transfers";
 import { newestVersion } from "@carryall/client/view/files";
 import { transferLabels } from "@carryall/client/view/transfers";
 import type { ItemId } from "@carryall/contracts/domain";
@@ -133,9 +132,9 @@ export const Uploads = ({ phone }: { readonly phone: boolean }): ReactNode => {
   const transfers = useAtomValue(app.transfers);
   const name = AsyncResult.getOrElse(useAtomValue(app.device), () => null);
 
-  const waiting = transfers
-    .filter(({ problem }) => problem === null)
-    .slice(atOnce);
+  const waiting = transfers.filter(
+    ({ problem, sending }) => problem === null && !sending
+  );
 
   return (
     <>

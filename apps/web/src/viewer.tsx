@@ -1,7 +1,7 @@
 import type { App, Chosen } from "@carryall/client/state/app";
 import type { Region } from "@carryall/client/view/crop";
 import type { Preview } from "@carryall/client/view/files";
-import { pictureOf, previewOf } from "@carryall/client/view/files";
+import { nameOf, pictureOf, previewOf } from "@carryall/client/view/files";
 import type { Match, Version } from "@carryall/contracts/domain";
 import { filePath } from "@carryall/contracts/routes";
 import { useAtomValue } from "@effect/atom-react";
@@ -87,7 +87,7 @@ const Contents = ({
   if (preview === "video") {
     return (
       <video
-        aria-label={item.name}
+        aria-label={nameOf(item, version)}
         className="m-auto max-h-full max-w-full rounded-md"
         controls
         playsInline
@@ -100,7 +100,7 @@ const Contents = ({
   if (preview === "audio") {
     return (
       <audio
-        aria-label={item.name}
+        aria-label={nameOf(item, version)}
         className="m-auto w-full max-w-[560px]"
         controls
         preload="metadata"
@@ -117,7 +117,11 @@ const Contents = ({
   ) : (
     <FullPicture
       box={onThisPage ? (match?.box ?? null) : null}
-      label={preview === "pages" ? `${item.name}, page ${page}` : item.name}
+      label={
+        preview === "pages"
+          ? `${nameOf(item, version)}, page ${page}`
+          : nameOf(item, version)
+      }
       src={src}
     />
   );
@@ -151,7 +155,7 @@ export const Viewer = ({
   return (
     <Modal
       className="size-full max-h-none max-w-none bg-[#0d0e0f]"
-      label={item.name}
+      label={nameOf(item, version)}
       onClose={onClose}
     >
       <div
@@ -175,7 +179,7 @@ export const Viewer = ({
             <X aria-hidden className="size-5" />
           </button>
           <span className="min-w-0 flex-1 truncate font-semibold">
-            {item.name}
+            {nameOf(item, version)}
           </span>
           {pages > 1 && (
             <span className="text-dim flex items-center">

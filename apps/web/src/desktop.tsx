@@ -169,7 +169,7 @@ const Hero = ({
     picture
   ) : (
     <button
-      aria-label={`View ${item.name}`}
+      aria-label={`View ${nameOf(item, version)}`}
       className="block w-full rounded-md hover:brightness-110"
       onClick={onView}
       type="button"

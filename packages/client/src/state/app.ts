@@ -36,6 +36,11 @@ export interface Chosen {
   readonly version: Version;
 }
 
+export interface Opening {
+  readonly id: ItemId | null;
+  readonly previewing: boolean;
+}
+
 interface Automatic {
   readonly filters: Filters;
   readonly id: ItemId;
@@ -159,7 +164,11 @@ export const createApp = (platform: Platform) => {
 
   const openItem = Atom.writable(
     (get) => get(opened),
-    (context, id: ItemId | null) => {
+    (context, { id, previewing }: Opening) => {
+      if (previewing) {
+        return;
+      }
+
       context.set(opened, id);
 
       if (id !== null && context.get(selection).id !== id) {
@@ -236,6 +245,23 @@ export const createApp = (platform: Platform) => {
     }
   );
 
+  const chosenFilters = Atom.writable(
+    (get) => get(filters),
+    (context, next: Filters) => {
+      context.set(filters, next);
+      const { id } = context.get(selection);
+
+      if (
+        context.get(search.words) !== "" &&
+        id !== null &&
+        !context.get(entries).some(({ item }) => item.id === id)
+      ) {
+        context.set(selection, nothingSelected);
+        context.set(opened, null);
+      }
+    }
+  );
+
   const openPlace = Atom.writable(
     (get) => get(filters).kept,
     (context, kept: boolean) => {
@@ -296,7 +322,7 @@ export const createApp = (platform: Platform) => {
     copyLink,
     deleting,
     device,
-    filters,
+    filters: chosenFilters,
     firstLines,
     notice: notices.notice,
     noticeExpiry: notices.expiry,

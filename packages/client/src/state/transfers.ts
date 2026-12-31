@@ -28,6 +28,7 @@ export interface Transfer {
   readonly kind: "file" | "text";
   readonly problem: string | null;
   readonly samples: readonly Sample[];
+  readonly sending: boolean;
   readonly target: UploadTarget;
   readonly uploadId: UploadId | null;
 }
@@ -40,7 +41,7 @@ export interface NameClash {
 
 const [NewItem, ExistingItem] = Target.members;
 
-export const atOnce = 3;
+const atOnce = 3;
 
 export const createTransfers = (
   runtime: Atom.AtomRuntime<Carryall | HttpClient.HttpClient>,
@@ -73,6 +74,7 @@ export const createTransfers = (
       kind,
       problem: null,
       samples: [],
+      sending: false,
       target,
       uploadId: null,
     };
@@ -99,6 +101,8 @@ export const createTransfers = (
       );
     };
 
+    patch(() => ({ sending: true }));
+
     const item = yield* upload({
       onProgress: (sent) => {
         const at = clock.currentTimeMillisUnsafe();
@@ -122,7 +126,11 @@ export const createTransfers = (
       sha256: Effect.succeed(null),
     }).pipe(
       Effect.catch((error) => {
-        patch(() => ({ problem: failureText(error), samples: [] }));
+        patch(() => ({
+          problem: failureText(error),
+          samples: [],
+          sending: false,
+        }));
 
         return Effect.succeed(null);
       })

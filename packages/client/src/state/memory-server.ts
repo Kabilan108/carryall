@@ -39,6 +39,7 @@ export class MemoryServer {
   items: readonly Item[] = [];
   lateness: Effect.Effect<void> = Effect.void;
   stalled = false;
+  stalledList = false;
   lists = 0;
   refusing: string | null = null;
   revision = 1;
@@ -134,6 +135,10 @@ export class MemoryServer {
       handlers
         .handle("list", ({ query }) => {
           this.lists += 1;
+
+          if (this.stalledList) {
+            return Effect.never;
+          }
 
           return this.refusing === null
             ? Effect.succeed(

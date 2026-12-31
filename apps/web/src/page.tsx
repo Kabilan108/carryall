@@ -1,6 +1,11 @@
 import type { App } from "@carryall/client/state/app";
 import { findItem, isTarget } from "@carryall/client/view/listing";
-import { useAtomMount, useAtomSet, useAtomValue } from "@effect/atom-react";
+import {
+  useAtomMount,
+  useAtomSet,
+  useAtomSubscribe,
+  useAtomValue,
+} from "@effect/atom-react";
 import type { ReactNode } from "react";
 import { useEffect, useLayoutEffect } from "react";
 
@@ -10,7 +15,7 @@ import { Desktop } from "./desktop.tsx";
 import { DeleteDialog } from "./details.tsx";
 import { AppContext, useApp, useLayout } from "./hooks.ts";
 import { Phone } from "./phone.tsx";
-import { go, goBack, useRoute } from "./route.ts";
+import { go, goBack, leaveClosedItem, useRoute } from "./route.ts";
 import { Viewer } from "./viewer.tsx";
 
 const Background = (): ReactNode => {
@@ -22,8 +27,10 @@ const Background = (): ReactNode => {
   useAtomMount(app.noticeExpiry);
 
   useLayoutEffect(() => {
-    open(route.id);
-  }, [open, route.id]);
+    open({ id: route.id, previewing: route.screen === "view" });
+  }, [open, route.id, route.screen]);
+
+  useAtomSubscribe(app.openItem, leaveClosedItem);
 
   useEffect(() => {
     const update = () => {

@@ -104,6 +104,14 @@ export const viewEntry = (entry: Entry): void => {
   });
 };
 
+export const leaveClosedItem = (open: ItemId | null): void => {
+  const { id, screen } = snapshot();
+
+  if (open === null && id !== null && screen !== "view") {
+    go(home, "replace");
+  }
+};
+
 export const forgetSearchScreens = (): void => {
   const { id, screen } = read();
 
