@@ -69,7 +69,7 @@ const Toast = (): ReactNode => {
 
 const CurrentView = (): ReactNode => {
   const app = useApp();
-  const { items } = useAtomValue(app.listing);
+  const { items, revision } = useAtomValue(app.listing);
   const { places } = useAtomValue(app.contents);
   const { id, page, screen, target } = useRoute();
   const item = findItem(items, id);
@@ -77,6 +77,14 @@ const CurrentView = (): ReactNode => {
   const version = item?.versions.find(
     ({ number }) => number === target?.version
   );
+
+  const gone = screen === "view" && revision !== null && !version;
+
+  useEffect(() => {
+    if (gone) {
+      goBack();
+    }
+  }, [gone]);
 
   return (
     screen === "view" &&
