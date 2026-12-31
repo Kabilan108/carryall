@@ -1,12 +1,11 @@
-{ self, testers }:
-testers.runNixOSTest {
+{ self, pkgs }:
+(pkgs.extend self.overlays.default).testers.runNixOSTest {
   name = "carryall";
 
   nodes.machine =
     { pkgs, ... }:
     {
       imports = [ self.nixosModules.default ];
-      nixpkgs.overlays = [ self.overlays.default ];
 
       services.carryall = {
         enable = true;

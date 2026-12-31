@@ -60,7 +60,7 @@ stdenvNoCC.mkDerivation {
           coreutils
           ffmpeg-headless
           poppler-utils
-          tesseract
+          (tesseract.override { enableLanguages = [ "eng" ]; })
           vips
         ]
       }
