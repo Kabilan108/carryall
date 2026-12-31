@@ -1,0 +1,82 @@
+# Behavior
+
+What the server, page and command line must do. `plan.md` says why. The prototype in `prototype/index.html` shows the page. Where this file and the prototype disagree, this file wins.
+
+## Storage
+
+- `CARRYALL_DATA` holds everything: `carryall.db` (SQLite, WAL), `blobs/<first two hex>/<sha256>`, `uploads/<upload id>`, `derived/<sha256>/`.
+- A blob is stored once per hash. It is removed when no version points to it, together with its derived files.
+- A blob appears under its final name only after its size and hash are checked and it is synced to disk. The database row is written after the rename.
+
+## Uploads
+
+1. `create` reserves an upload. It fails with `DriveFull` when the free space left after this upload would drop below `CARRYALL_MIN_FREE_BYTES` (default 100 GB).
+2. `PATCH /api/uploads/:id/content?offset=N` appends the raw request body. `N` must equal the bytes already stored, else 409 `OffsetMismatch`. A body that would pass the declared size is refused. When a connection drops, the bytes received so far count. One writer per upload at a time.
+3. `get` returns the stored offset, also after a restart.
+4. `finish` checks size, computes SHA-256, compares it with the client's when given, then creates or extends the item. Calling it again after success returns the same item.
+5. Uploads untouched for 24 hours are removed.
+
+Bodies are streamed. Nothing holds a whole file in memory.
+
+## Items
+
+- Target `NewItem` always makes a new item, even when the name or contents already exist.
+- Target `Alias` adds a version to the item with that alias, or makes the item and sets the alias.
+- Target `Item` adds a version to that item.
+- Adding contents identical to an item's newest version returns that item unchanged.
+- Version numbers start at 1 and are never reused within an item.
+- `kept: true` on an upload keeps the item. `kept: false` never un-keeps an existing item.
+- Aliases in `reservedAliases` are refused.
+- Links are items of kind `link`, with the URL in `url` and as the contents. Only `http` and `https`.
+- The item list is newest first by `updatedAt`. `revision` goes up on every visible change, including finished background work. `list?since=<current revision>` returns `items: null`.
+
+## Cleanup
+
+- A version expires 14 days after it was added, unless the item is kept.
+- Keeping an item clears `expiresAt` on all its versions. Un-keeping sets every version to 14 days from now, so nothing vanishes the moment the switch is turned off.
+- Cleanup runs at startup and hourly, using Effect's `Clock`. An item goes with its last version.
+- Deleting a version by hand deletes the item when it was the last one.
+
+## Downloads
+
+- `/f/<16 or more hex>/<any name>` serves a blob while a live version uses it. It supports `HEAD`, single ranges, `If-Range` and `ETag`. The response is immutable.
+- `/<alias>/latest` serves the newest version directly, without a redirect, uncached.
+- Every download carries `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox; default-src 'none'` with only what inline images, media and PDFs need, and `Cross-Origin-Resource-Policy: same-origin`.
+- Images other than SVG, audio, video, PDF and plain text may open inline. Everything else is an attachment.
+
+## Who is calling
+
+- The caller's address is the socket address. When the socket is loopback and `X-Forwarded-For` is present, it is the last address in that header, because Tailscale's proxy sits there.
+- The server asks Tailscale's local API (`/localapi/v0/whois?addr=<ip>:1` on `/var/run/tailscale/tailscaled.sock`) for the device, and caches answers for five minutes. A loopback caller without the header is this machine, `CARRYALL_SELF`.
+- `CARRYALL_DEVICE_NAMES` is a JSON object from Tailscale name to readable name. Unlisted devices use their Tailscale name.
+- An address Tailscale doesn't know is refused with 403 on every route.
+- `addedBy` comes from the client and is only a label.
+
+## Browser safety
+
+- Every request that changes something needs the `x-carryall` header and must not have `Sec-Fetch-Site: cross-site` or `same-site`. There are no CORS headers.
+- `Host` must be in `CARRYALL_HOSTS`. This stops DNS rebinding.
+- Uploaded names, types, URLs and text are untrusted everywhere.
+
+## Search
+
+- `q` matches every word, by prefix, in file names, text files, PDFs and text in images. Results are newest first, one hit per item, using its newest version that matches.
+- Matches say where: `page` for PDFs, and `box` (fractions of the page or image, 0 to 1) for PDFs and images.
+- A background worker processes each new blob once: thumbnail, page count, text. Failure marks the step and never affects the file. Tools run as child processes with a time limit. Work left over from a restart continues.
+- Limits: text files up to 5 MB, PDFs up to 200 pages, images up to 60 megapixels.
+- Steps are a list, so another one such as tagging can be added later and run over old files. Do not build tagging now.
+
+## Command line
+
+`carry put <path|url|-> [--as name] [--keep] [--name file]`, `get <item|alias|link> [--to path] [--version n] [--force]`, `find <words>`, `ls [--kept] [--from device]`, `keep`, `unkeep`, `rm [--version n]`, `status`. `--json` works on all of them.
+
+- `CARRYALL_URL` names the server.
+- Runs marked by `AI_AGENT`, `CLAUDECODE`, `CODEX_THREAD_ID`, `T3CODE_THREAD_ID` or `CARRYALL_AGENT=1` upload as `agent`. Anything else is `you`.
+- `get` writes to a temporary file beside the target, checks the hash, then renames. It never replaces an existing file without `--force`.
+- An interrupted `put` of the same unchanged file continues where it stopped.
+- A folder is packed as `<name>.tar.zst`.
+- Results go to stdout, progress and errors to stderr. Failures exit non-zero, and with `--json` print one JSON error.
+
+## Not in this build
+
+Phone app, iPad Shortcut, recording transcripts, tagging, ranking models, MCP, Executor, moving the old file service, NAS copy, app icons from APKs.

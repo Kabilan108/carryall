@@ -1,0 +1,22 @@
+{
+  "name": "@carryall/cli",
+  "version": "0.1.0",
+  "private": true,
+  "bin": {
+    "carry": "./src/main.ts"
+  },
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "bun build src/main.ts --compile --outfile dist/carry"
+  },
+  "dependencies": {
+    "@carryall/client": "workspace:*",
+    "@carryall/contracts": "workspace:*",
+    "@effect/platform-bun": "catalog:",
+    "effect": "catalog:"
+  },
+  "devDependencies": {
+    "@types/bun": "catalog:"
+  }
+}
