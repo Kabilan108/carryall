@@ -5,7 +5,7 @@ What the phone app should do, collected while building the page. Nothing here is
 ## Decided
 
 - React Native, Android first. It reuses `packages/contracts` and `packages/client`. Anything a second client needs goes there, not in the app.
-- **Sharing in.** Carryall is in Android's share menu, for files, photos, links and text.
+- **Sharing in** matters most. Carryall is in Android's share menu, for files, photos, links and text.
 - **Names.** The share sheet can set a name, like `--as` and `--update` in `carry`. The page doesn't need this.
 - **File details are a drawer.** Pull it up to open and down to put away. It never takes you to another screen. Delete, View and Download sit at the bottom, within reach of a thumb. Delete is a red icon and always asks first.
 - **Nothing is selected** until you pick something.
@@ -19,7 +19,7 @@ What the phone app should do, collected while building the page. Nothing here is
 ## Later
 
 - Over-the-air updates, if confirming each install gets annoying.
-- An iPad Shortcut.
+- The app on the iPad, mainly for browsing. The page isn't used there. Until then, an iPad Shortcut could add files.
 
 ## To work out
 
