@@ -6,7 +6,7 @@ import {
   Version,
 } from "@carryall/contracts/domain";
 import { assert, it } from "@effect/vitest";
-import { Clock, DateTime, Effect, Layer } from "effect";
+import { Clock, DateTime, Effect, Layer, Schema } from "effect";
 import {
   HttpClient,
   HttpClientResponse,
@@ -18,8 +18,17 @@ import { TestClock } from "effect/testing";
 import { TransferFailed } from "../uploader.ts";
 import { createApp } from "./app.ts";
 import { MemoryServer } from "./memory-server.ts";
+import { Installed } from "./updates.ts";
 
 const installed = { packageName: "dev.kabilan.carryall", versionCode: 4 };
+
+it("requires a positive installed Android version code", () => {
+  assert.isTrue(Schema.is(Installed)(installed));
+
+  for (const versionCode of [-1, 0, 1.5]) {
+    assert.isFalse(Schema.is(Installed)({ ...installed, versionCode }));
+  }
+});
 
 const release = (versionCode: number, kept = true): Item =>
   new Item({

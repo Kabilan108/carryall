@@ -160,9 +160,13 @@ const DownloadProgress = ({ pending }: { readonly pending: Pending }) => {
 };
 
 const readInstalled = () => {
-  const installed = downloads.installed();
+  try {
+    const installed = downloads.installed();
 
-  return Schema.is(Installed)(installed) ? installed : null;
+    return Schema.is(Installed)(installed) ? installed : null;
+  } catch {
+    return null;
+  }
 };
 
 export const useDownloads = (app: App) => {

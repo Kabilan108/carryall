@@ -11,7 +11,7 @@ import type { Items } from "./items.ts";
 
 export const Installed = Schema.Struct({
   packageName: Schema.String,
-  versionCode: Schema.Int,
+  versionCode: Schema.Int.check(Schema.isGreaterThan(0)),
 });
 
 export type Installed = typeof Installed.Type;
@@ -44,7 +44,7 @@ export const newerRelease = (
 
   const version = newestVersion(item);
   const code = releaseName.exec(version.fileName)?.groups?.code;
-  const versionCode = Number(code ?? 0);
+  const versionCode = Number(code);
 
   return !version.folder &&
     versionCode > current &&
