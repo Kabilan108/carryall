@@ -162,7 +162,9 @@ export const downloadLabel = (type: FileType): string => {
 };
 
 export const webAddress = (item: Item): string | null =>
-  item.url !== null && /^https?:\/\//iu.test(item.url) ? item.url : null;
+  item.kind === "link" && item.url !== null && /^https?:\/\//iu.test(item.url)
+    ? item.url
+    : null;
 
 const drawableImage = /^image\/(?:png|jpeg|gif|webp|avif|bmp)\b/u;
 

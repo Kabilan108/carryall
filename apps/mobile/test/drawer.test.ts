@@ -1,0 +1,112 @@
+import { Item } from "@carryall/contracts/domain";
+import { assert, it } from "@effect/vitest";
+import { Effect } from "effect";
+import { AtomRegistry } from "effect/reactivity";
+
+import {
+  TestPlatform,
+  alias,
+  eventually,
+  put,
+  startServer,
+  temporaryFolder,
+} from "../../server/test/harness.ts";
+import {
+  afterPull,
+  deletePrompt,
+  linkAddress,
+} from "../src/drawer-behavior.ts";
+import { mobileApp } from "../src/platform.ts";
+
+it("opens details on a pull or flick up and dismisses from either position", () => {
+  assert.strictEqual(afterPull(false, -60, 0), "expand");
+  assert.strictEqual(afterPull(false, -14, -760), "expand");
+  assert.strictEqual(afterPull(false, 12, 160), "preview");
+  assert.strictEqual(afterPull(true, 35, 0), "expand");
+  assert.strictEqual(afterPull(true, 80, 0), "dismiss");
+  assert.strictEqual(afterPull(false, 16, 820), "dismiss");
+});
+
+it.effect("only hands web addresses on link items to Android", () =>
+  Effect.gen(function* test() {
+    const server = yield* startServer(yield* temporaryFolder);
+    const url = "https://example.org/a?b=2#top";
+
+    const link = yield* server.api.items.addLink({
+      payload: { addedBy: "you", kept: false, url },
+    });
+
+    assert.strictEqual(linkAddress(link), url);
+    const { ...fields } = link;
+    const local = "http://sietch:8080/demo";
+    assert.strictEqual(linkAddress(new Item({ ...fields, url: local })), local);
+    assert.isNull(linkAddress(new Item({ ...fields, kind: "file" })));
+    const ipv6 = "http://[::1]:8000/share";
+    assert.strictEqual(linkAddress(new Item({ ...fields, url: ipv6 })), ipv6);
+
+    for (const unsafe of [
+      null,
+      "intent://example.org",
+      "file:///tmp/a",
+      "https://",
+      "https:///demo",
+      "http://a b",
+      "https://example.org/\u0000",
+      "https://one.example\\@two.example",
+      "https://:80",
+      "https://user:pass@",
+      "https://[::1",
+      "https://example.org:99999",
+      "http://sietch:0/demo",
+    ]) {
+      assert.isNull(linkAddress(new Item({ ...fields, url: unsafe })));
+    }
+  }).pipe(Effect.provide(TestPlatform))
+);
+
+it.effect(
+  "deletes only the version named in the prompt after another upload",
+  () =>
+    Effect.gen(function* test() {
+      const server = yield* startServer(yield* temporaryFolder);
+      const app = mobileApp(server.url);
+      const registry = yield* AtomRegistry.AtomRegistry;
+      const target = alias("sketch");
+
+      const { id } = yield* put(server, {
+        target,
+        fileName: "pencil.txt",
+        contents: "one",
+      });
+
+      yield* put(server, { target, fileName: "ink.txt", contents: "two" });
+
+      registry.set(app.retry, undefined);
+      registry.set(app.selection, { id, version: 1 });
+
+      const entry = yield* eventually(
+        Effect.sync(() => registry.get(app.selected)),
+        (selected) => selected !== null
+      );
+
+      assert.isNotNull(entry);
+
+      const prompt = deletePrompt(entry);
+      assert.include(prompt.title, "version 1");
+      assert.include(prompt.message, "pencil.txt");
+      assert.include(prompt.message, "sketch");
+
+      yield* put(server, { target, fileName: "colour.txt", contents: "three" });
+      registry.set(app.selection, { id, version: null });
+      registry.set(app.remove, prompt.removal);
+      yield* eventually(
+        Effect.sync(() => registry.get(app.notice)),
+        (notice) => notice !== null
+      );
+      const current = yield* server.api.items.get({ params: { id } });
+      assert.sameMembers(
+        current.versions.map(({ number }) => number),
+        [2, 3]
+      );
+    }).pipe(Effect.provide([TestPlatform, AtomRegistry.layer]))
+);
