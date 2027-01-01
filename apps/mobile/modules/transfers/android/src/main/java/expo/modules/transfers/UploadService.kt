@@ -23,7 +23,10 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -43,7 +46,11 @@ internal suspend fun TaskInterface<Void>.awaitStartup() {
   }
 }
 
-internal suspend fun TransferStore.runAttempt(row: Upload, dispatch: suspend () -> Unit): Boolean {
+internal suspend fun TransferStore.runAttempt(
+  row: Upload,
+  cleanup: (Reservation) -> Unit,
+  dispatch: suspend () -> Unit,
+): Boolean {
   try {
     dispatch()
     return true
@@ -51,7 +58,10 @@ internal suspend fun TransferStore.runAttempt(row: Upload, dispatch: suspend () 
     currentCoroutineContext().ensureActive()
     return false
   } finally {
-    release(row)
+    withContext(NonCancellable + Dispatchers.IO) {
+      release(row)
+      finishCancellation(row)?.let(cleanup)
+    }
   }
 }
 
@@ -76,6 +86,7 @@ class UploadService : Service() {
   }
   private var worker: Job? = null
   private var lastStart = 0
+  private var workStart = 0
   private var current: Upload? = null
 
   override fun onBind(intent: Intent?) = null
@@ -114,35 +125,37 @@ class UploadService : Service() {
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     if (!scope.isActive) return START_NOT_STICKY
     lastStart = startId
-    if (intent == null && registered.value.get() == null &&
-        applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) {
+    intent?.data?.let { data ->
+      val row = current
+      if (row != null && row.id == data.lastPathSegment && row.token == data.getQueryParameter("attempt")) {
+        scope.launch(Dispatchers.IO) {
+          TransferStore.get(applicationContext).cancel(row.id, row.token)
+        }
+      }
+      if (worker?.isActive == true) return START_STICKY
       stopSelfResult(startId)
       return START_NOT_STICKY
     }
-    intent?.data?.let { data ->
-      val id = data.lastPathSegment
-      val token = data.getQueryParameter("attempt")
-      if (id != null && token != null) {
-        scope.launch(Dispatchers.IO) {
-          TransferStore.get(applicationContext).cancel(id, token)?.release(origin)
-        }
-      }
+    if (intent == null && registered.value.get() == null && debuggable) {
+      stopSelfResult(startId)
+      return START_NOT_STICKY
     }
+    workStart = startId
     if (worker?.isActive != true) {
       worker = scope.launch {
         val store = withContext(Dispatchers.IO) { TransferStore.get(applicationContext) }
         while (isActive) {
-          val start = lastStart
+          val start = workStart
           val row = withContext(Dispatchers.IO) { store.next() }
           if (row == null) {
-            if (start != lastStart) continue
-            stopSelfResult(start)
+            if (start != workStart) continue
+            stopSelfResult(lastStart)
             return@launch
           }
-          val dispatched = store.runAttempt(row) { runTask(store, row) }
+          val dispatched = store.runAttempt(row, { it.release(origin) }) { runTask(store, row) }
           current = null
-          if (!dispatched && start == lastStart) {
-            stopSelfResult(start)
+          if (!dispatched && start == workStart) {
+            stopSelfResult(lastStart)
             return@launch
           }
         }
@@ -151,24 +164,41 @@ class UploadService : Service() {
     return START_STICKY
   }
 
+  private val debuggable get() = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+
   private suspend fun runTask(store: TransferStore, row: Upload) {
     if (!withContext(Dispatchers.IO) { store.claim(row) }) return
     current = row
-    notifications.notify(NOTIFICATION, notification(row, 0))
+    val canCancel = origin != null
+    if (canCancel) notifications.notify(NOTIFICATION, notification(row, 0))
     val host = checkNotNull((application as ReactApplication).reactHost)
-    if (host.currentReactContext == null &&
-        applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE == 0) {
-      host.start().awaitStartup()
+    if (host.currentReactContext == null && !debuggable) {
+      coroutineScope {
+        val startup = async { host.start().awaitStartup() }
+        val cancellation = launch {
+          row.stopped.first { it }
+          startup.cancel()
+        }
+        try {
+          startup.await()
+        } finally {
+          cancellation.cancel()
+        }
+      }
     }
     val context = withTimeout(60_000) {
-      registered.combine(store.changes) { ref, _ ->
-        !store.sending(row) || ref.get() != null && ref.get() === host.currentReactContext
+      registered.combine(row.stopped) { ref, stopped ->
+        stopped || ref.get() != null && ref.get() === host.currentReactContext
       }.first { it }
       host.currentReactContext
     }
-    if (!store.sending(row)) return
     checkNotNull(context)
+    if (!store.sending(row)) {
+      check(registered.value.get() === context)
+      return
+    }
     if (context !== host.currentReactContext) return
+    if (!canCancel) notifications.notify(NOTIFICATION, notification(row, 0))
     val tasks = HeadlessJsTaskContext.getInstance(context)
     val config = HeadlessJsTaskConfig(
       "CarryallUpload", Arguments.createMap().apply { putString("attempt", row.token) }, 0, true
@@ -183,15 +213,15 @@ class UploadService : Service() {
       }
     }
     val invalidate = {
-      store.release(row)
+      row.stopped.value = true
     }
     host.addBeforeDestroyListener(invalidate)
     tasks.addTaskEventListener(listener)
     try {
       check(context.hasActiveReactInstance())
       listener.task = tasks.startTask(config)
-      store.changes.combine(registered) { _, ref ->
-        !store.sending(row) || ref.get() !== context
+      row.stopped.combine(registered) { stopped, ref ->
+        stopped || ref.get() !== context
       }.first { it }
     } finally {
       host.removeBeforeDestroyListener(invalidate)
@@ -200,9 +230,11 @@ class UploadService : Service() {
   }
 
   override fun onTimeout(startId: Int, fgsType: Int) {
-    val timedOut = current
+    current?.let {
+      it.timedOut = true
+      it.stopped.value = true
+    }
     scope.cancel()
-    timedOut?.let { TransferStore.get(applicationContext).fail(it, "Android paused this upload. Try again.") }
     stopSelf()
   }
 

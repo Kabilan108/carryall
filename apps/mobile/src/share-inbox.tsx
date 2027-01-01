@@ -2,7 +2,7 @@ import type { App } from "@carryall/client/state/app";
 import { sentLabel, sizeLabel } from "@carryall/client/view/sizes";
 import type { ItemId } from "@carryall/contracts/domain";
 import { useAtomValue } from "@effect/atom-react";
-import { Effect, Schema, pipe } from "effect";
+import { Effect, Schema } from "effect";
 import { getDocumentAsync } from "expo-document-picker";
 import {
   ArrowUp,
@@ -33,7 +33,12 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import type { Job } from "./job.ts";
-import { aliasOwner, savedDestination, shareOptions } from "./job.ts";
+import {
+  aliasCheck,
+  aliasOwner,
+  savedDestination,
+  shareOptions,
+} from "./job.ts";
 import { fonts, useTheme } from "./theme.ts";
 import { cancel, listJobs, origin, Progress, transfers } from "./transfers.ts";
 
@@ -231,11 +236,14 @@ const AliasField = ({
           setApproved(null);
         }}
       />
-      {existing && (
+      {choices.check !== null && (
+        <Text style={[s.note, s.hint, { color: c.dim }]}>{choices.check}</Text>
+      )}
+      {choices.check === null && existing && (
         <View style={s.row}>
           <View style={s.flex}>
             <Text style={[s.note, { color: c.dim }]} numberOfLines={2}>
-              {aliasOwner(existing)}
+              In use by {aliasOwner(existing)}
             </Text>
             <Text style={[s.name, { color: c.ink }]}>
               {existing.kind === "link"
@@ -257,7 +265,7 @@ const AliasField = ({
           )}
         </View>
       )}
-      {!existing && options === null && (
+      {choices.check === null && !existing && options === null && (
         <Text style={[s.note, s.hint, { color: c.red }]}>
           {approved === null
             ? "Use up to 63 lowercase letters, digits or hyphens. Start with a letter or digit. Some names are reserved."
@@ -285,13 +293,18 @@ const useChoices = (app: App, first: Job, single: boolean) => {
     saved && "id" in saved.target ? saved.target.id : null
   );
 
-  const { items } = useAtomValue(app.listing);
+  const listing = useAtomValue(app.listing);
   const canName = single && first.kind === "file";
   const alias = canName ? name.trim() : "";
-  const existing = items.find((item) => item.alias === alias);
+  const existing = listing.items.find((item) => item.alias === alias);
   const updating = existing?.id === approved;
   const alreadyKept = updating && existing.kept;
-  const options = shareOptions(origin, kept, alias, existing, approved);
+  const check = aliasCheck(saved, alias, listing);
+
+  const options =
+    check === null
+      ? shareOptions(origin, kept, alias, existing, approved)
+      : null;
 
   const changed =
     first.uploadId !== undefined &&
@@ -307,6 +320,7 @@ const useChoices = (app: App, first: Job, single: boolean) => {
     setApproved,
     existing,
     canName,
+    check,
     alreadyKept,
     options,
     changed,
@@ -338,10 +352,17 @@ const ShareSheet = ({
   const track = { false: c.line, true: c.dim };
 
   const close = () => {
+    if (busy) {
+      return;
+    }
+
     if (editing) {
       finishEdit();
     } else {
-      run(pipe(batch, Effect.forEach(cancel)), "Couldn’t discard this share.");
+      run(
+        Effect.promise(() => transfers.discard(first.batch)),
+        "Couldn’t discard this share."
+      );
     }
   };
 
@@ -367,7 +388,9 @@ const ShareSheet = ({
     );
   };
 
+  const retrying = editing && first.options === options;
   const label = batch.length === 1 ? "Upload" : `Upload ${batch.length} items`;
+  const action = updating ? "Add a version" : label;
 
   return (
     <Modal
@@ -453,7 +476,7 @@ const ShareSheet = ({
           >
             <ArrowUp size={18} color={c.page} />
             <Text style={[s.buttonText, { color: c.page }]}>
-              {updating ? "Add a version" : label}
+              {retrying ? "Retry" : action}
             </Text>
           </Pressable>
         </View>
@@ -548,10 +571,10 @@ export const ShareInbox = ({ app }: { readonly app: App }) => {
   if (first) {
     return (
       <ShareSheet
-        key={first.id}
+        key={failed?.id ?? first.batch}
         first={first}
         finishEdit={() => {
-          setEditing(null);
+          setEditing((current) => (current === first.id ? null : current));
         }}
         batch={
           failed

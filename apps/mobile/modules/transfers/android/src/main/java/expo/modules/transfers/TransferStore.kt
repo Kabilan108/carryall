@@ -9,7 +9,9 @@ import android.system.OsConstants
 import java.io.File
 import java.io.IOException
 import java.util.UUID
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Call
 import org.json.JSONObject
 
@@ -17,21 +19,33 @@ internal class InsufficientSpace(cause: Throwable) : IOException("Not enough spa
 
 internal class Upload(val id: String, val fileName: String, val size: Long) {
   val token = UUID.randomUUID().toString()
+  val stopped = MutableStateFlow(false)
+  @Volatile var timedOut = false
+  var awaitingReservation = false
 }
 internal data class Progress(val token: String, val sent: Long)
 
 internal class Reservation(val options: String?, val uploadId: String?) {
-  fun release(origin: String?) {
-    if (origin == null || options == null || uploadId == null) return
-    val saved = runCatching { JSONObject(options).getString("origin") }.getOrNull()
-    if (origin == saved) Range.cancel(origin, uploadId)
+  fun forServer(origin: String): String? {
+    val encoded = options ?: return null
+    val saved = runCatching { JSONObject(encoded).getString("origin") }.getOrNull()
+    return uploadId?.takeIf { origin == saved }
   }
+
+  fun release(origin: String?) {
+    if (origin != null) forServer(origin)?.let { Range.cancel(origin, it) }
+  }
+}
+
+private class Cancellation(val row: Upload, val saved: Reservation) {
+  val response = if (row.awaitingReservation) CompletableDeferred<String>() else null
 }
 
 internal class TransferStore(root: File) : AutoCloseable {
   private val files = File(root, "sources").apply { mkdirs() }
   private val db = SQLiteDatabase.openOrCreateDatabase(File(root, "queue.db"), null)
-  private var attempt: Upload? = null
+  @Volatile private var attempt: Upload? = null
+  private var cancelled: Cancellation? = null
   private var patch: Pair<String, Call>? = null
   val changes = MutableStateFlow(0L)
   val progress = MutableStateFlow<Progress?>(null)
@@ -104,13 +118,25 @@ internal class TransferStore(root: File) : AutoCloseable {
                 put(key, if (key == "size") cursor.getDouble(index) else cursor.getString(index))
               }
             }
-            val current = attempt?.takeIf { it.id == get("id") }
+            val current = attempt?.takeIf { it.id == get("id") && !it.stopped.value }
             if (current != null) put("attempt", current.token)
             put("sent", progress.value?.takeIf { it.token == current?.token }?.sent?.toDouble() ?: 0.0)
           })
         }
       }
     }
+
+  @Synchronized
+  fun discard(batch: String) {
+    val ids = db.rawQuery("SELECT id FROM transfers WHERE batch = ? AND state = 'draft'",
+      arrayOf(batch)).use { cursor ->
+      buildList { while (cursor.moveToNext()) add(cursor.getString(0)) }
+    }
+    if (ids.isEmpty()) return
+    db.delete("transfers", "batch = ? AND state = 'draft'", arrayOf(batch))
+    ids.forEach { File(files, it).delete() }
+    changes.value++
+  }
 
   private fun reservation(id: String): Reservation? =
     db.rawQuery("SELECT options, uploadId FROM transfers WHERE id = ?", arrayOf(id)).use { cursor ->
@@ -157,7 +183,7 @@ internal class TransferStore(root: File) : AutoCloseable {
 
   @Synchronized
   fun claim(row: Upload): Boolean {
-    if (attempt != null) return false
+    if (attempt != null || cancelled != null) return false
     val changed = db.update("transfers", ContentValues().apply { put("state", "sending") },
       "id = ? AND state IN ('queued', 'sending')", arrayOf(row.id))
     if (changed > 0) {
@@ -167,34 +193,42 @@ internal class TransferStore(root: File) : AutoCloseable {
     return changed > 0
   }
 
-  @Synchronized
-  fun sending(row: Upload) = attempt === row
+  fun sending(row: Upload) = attempt === row && !row.stopped.value
 
-  @Synchronized
   fun release(row: Upload) {
-    if (sending(row)) stop(row.id)
+    val call = synchronized(this) {
+      if (attempt !== row) return
+      if (row.timedOut) markFailed(row.id, "Android paused this upload. Try again.")
+      stop(row.id)
+    }
+    call?.cancel()
   }
 
-  private fun active(token: String) = checkNotNull(attempt?.takeIf { it.token == token }) {
-    "Transfer canceled"
+  private fun active(token: String) = attempt?.takeIf { it.token == token && !it.stopped.value }
+
+  @Synchronized
+  fun reserving(token: String) {
+    checkNotNull(active(token)) { "Transfer canceled" }.awaitingReservation = true
   }
 
   @Synchronized
   fun started(token: String, uploadId: String) {
-    val id = active(token).id
     require(uploadId.isNotBlank())
+    cancelled?.takeIf { it.row.token == token }?.response?.complete(uploadId)
+    val row = checkNotNull(active(token)) { "Transfer canceled" }
     check(db.update("transfers", ContentValues().apply { put("uploadId", uploadId) },
-      "id = ? AND state = 'sending'", arrayOf(id)) == 1) { "Transfer canceled" }
+      "id = ? AND state = 'sending'", arrayOf(row.id)) == 1) { "Transfer canceled" }
+    row.awaitingReservation = false
     changes.value++
   }
 
   fun sendRange(token: String, url: String, start: Long, end: Long): Int {
     val call = synchronized(this) {
-      val id = active(token).id
+      val id = checkNotNull(active(token)) { "Transfer canceled" }.id
       check(patch == null) { "An upload is already active" }
       Range.patch(File(files, id), url, start, end) { sent ->
         synchronized(this) {
-          if (patch?.first == token) progress.value = Progress(token, sent)
+          if (patch?.first == token && active(token) != null) progress.value = Progress(token, sent)
         }
       }.also { patch = token to it }
     }
@@ -207,50 +241,77 @@ internal class TransferStore(root: File) : AutoCloseable {
     }
   }
 
-  @Synchronized
-  fun fail(row: Upload, problem: String) {
-    fail(row.token, problem)
+  private fun markFailed(id: String, problem: String) {
+    db.update("transfers", ContentValues().apply {
+      put("state", "failed")
+      put("problem", problem)
+    }, "id = ? AND state = 'sending'", arrayOf(id))
   }
 
-  @Synchronized
+  fun fail(row: Upload, problem: String) = fail(row.token, problem)
+
   fun fail(token: String, problem: String) {
-    val id = attempt?.takeIf { it.token == token }?.id ?: return
-    if (db.update("transfers", ContentValues().apply {
-        put("state", "failed")
-        put("problem", problem)
-      }, "id = ? AND state = 'sending'", arrayOf(id)) > 0) {
+    val call = synchronized(this) {
+      val id = active(token)?.id ?: return
+      markFailed(id, problem)
       stop(id)
     }
+    call?.cancel()
   }
 
-  @Synchronized
   fun complete(token: String) {
-    attempt?.takeIf { it.token == token }?.let { remove(it.id) }
+    val call = synchronized(this) {
+      val row = active(token) ?: return
+      remove(row.id)
+    }
+    call?.cancel()
   }
 
-  @Synchronized
   fun cancel(id: String, token: String? = null): Reservation? {
-    if (token != null && (attempt?.token != token || attempt?.id != id)) return null
-    val pending = reservation(id) ?: return null
-    remove(id)
-    return pending
+    val pending: Reservation
+    val row: Upload?
+    val call = synchronized(this) {
+      row = attempt?.takeIf { it.id == id }
+      if (token != null && (row == null || active(token) !== row)) return null
+      pending = reservation(id) ?: return null
+      val detached = remove(id)
+      if (row != null) cancelled = Cancellation(row, pending)
+      detached
+    }
+    call?.cancel()
+    return if (row == null) pending else null
   }
 
-  private fun remove(id: String) {
-    if (db.delete("transfers", "id = ?", arrayOf(id)) > 0) {
-      stop(id)
-      File(files, id).delete()
+  suspend fun finishCancellation(row: Upload): Reservation? {
+    val cleanup = synchronized(this) { cancelled?.takeIf { it.row === row } } ?: return null
+    try {
+      val received = cleanup.response?.let { withTimeoutOrNull(5000) { it.await() } }
+      val pending = cleanup.saved
+      return Reservation(pending.options, received ?: pending.uploadId)
+    } finally {
+      synchronized(this) {
+        if (cancelled === cleanup) cancelled = null
+      }
     }
   }
 
-  private fun stop(id: String) {
-    if (attempt?.id == id) {
+  private fun remove(id: String): Call? {
+    check(db.delete("transfers", "id = ?", arrayOf(id)) == 1)
+    File(files, id).delete()
+    return stop(id)
+  }
+
+  private fun stop(id: String): Call? {
+    val row = attempt?.takeIf { it.id == id }
+    val call = if (row != null) patch?.second else null
+    if (row != null) {
+      row.stopped.value = true
       attempt = null
-      patch?.second?.cancel()
       patch = null
       progress.value = null
     }
     changes.value++
+    return call
   }
 
   override fun close() = db.close()

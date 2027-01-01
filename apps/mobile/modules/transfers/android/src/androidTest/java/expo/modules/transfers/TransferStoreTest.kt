@@ -8,13 +8,22 @@ import android.os.Build
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import java.io.IOException
+import java.io.RandomAccessFile
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -84,24 +93,38 @@ class TransferStoreTest {
   }
 
   @Test fun reloadStopsThePatchAndOnlyTheNewAttemptCanChangeTheRow() {
+    val end = 32L * 1024 * 1024
+    val fixture = folder.newFile()
+    RandomAccessFile(fixture, "rw").use { it.setLength(end) }
     TransferStore(folder.root).use { store ->
-      store.stage(listOf(Source.text("hello")))
+      store.stage(listOf(Source.file("large", null) { fixture.inputStream() }))
       val id = store.list().single()["id"] as String
       store.enqueue(listOf(id), "destination")
       val first = requireNotNull(store.next())
       assertTrue(store.claim(first))
       store.started(first.token, "pending")
       assertFalse(store.claim(requireNotNull(store.next())))
+      val source = File(folder.root, "sources/" + id)
       ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
         server.soTimeout = 5000
         val sending = FutureTask {
           assertThrows(IOException::class.java) {
-            store.sendRange(first.token, "https://127.0.0.1:" + server.localPort, 0, 5)
+            store.sendRange(first.token, "http://127.0.0.1:" + server.localPort, 1, end)
           }
         }
         thread(isDaemon = true) { sending.run() }
-        server.accept().use {
+        server.accept().use { socket ->
+          socket.soTimeout = 5000
+          val reader = socket.getInputStream().bufferedReader()
+          while (!reader.readLine().isNullOrEmpty()) {}
+          assertTrue(reader.read() >= 0)
+          assertEquals(first.token, store.progress.value?.token)
+          assertTrue((store.list().single()["sent"] as Double) > 0)
+          first.stopped.value = true
+          assertFalse(store.sending(first))
           store.release(first)
+          assertNull(store.progress.value)
+          assertEquals(0.0, store.list().single()["sent"])
           sending.get(5, TimeUnit.SECONDS)
         }
       }
@@ -118,7 +141,7 @@ class TransferStoreTest {
       assertThrows(IllegalStateException::class.java) { store.sendRange(first.token, "bad", 0, 5) }
       assertTrue(store.sending(retry))
       assertEquals("pending", store.list().single()["uploadId"])
-      assertEquals("hello", File(folder.root, "sources/" + id).readText())
+      assertEquals(end, source.length())
       store.complete(retry.token)
       assertNull(store.next())
     }
@@ -135,8 +158,8 @@ class TransferStoreTest {
     TransferStore(folder.root).use { store ->
       val interrupted = requireNotNull(store.next())
       runBlocking {
-        assertFalse(store.runAttempt(interrupted) { error("React failed to load") })
-        assertFalse(store.runAttempt(interrupted) {
+        assertFalse(store.runAttempt(interrupted, { error("Unexpected cleanup") }) { error("React failed to load") })
+        assertFalse(store.runAttempt(interrupted, { error("Unexpected cleanup") }) {
           assertTrue(store.claim(interrupted))
           error("Could not dispatch headless task")
         })
@@ -151,6 +174,119 @@ class TransferStoreTest {
       assertEquals("saved", store.list().first()["options"])
       store.complete(resumed.token)
       assertNotEquals(resumed.id, store.next()?.id)
+    }
+  }
+
+  @Test fun timeoutsDeferWorkButServiceCancellationPropagates() = runBlocking {
+    TransferStore(folder.root).use { store ->
+      store.stage(listOf(Source.text("saved")))
+      store.enqueue(listOf(store.list().single()["id"] as String), "destination")
+      val first = requireNotNull(store.next())
+      assertTrue(store.claim(first))
+      assertFalse(store.runAttempt(first, { error("Unexpected cleanup") }) {
+        withTimeout(1) { awaitCancellation() }
+      })
+      assertFalse(store.sending(first))
+      val second = requireNotNull(store.next())
+      assertTrue(store.claim(second))
+      val started = CompletableDeferred<Unit>()
+      val worker = launch {
+        store.runAttempt(second, { error("Unexpected cleanup") }) {
+          started.complete(Unit)
+          awaitCancellation()
+        }
+        error("Service cancellation was swallowed")
+      }
+      started.await()
+      worker.cancelAndJoin()
+      assertFalse(store.sending(second))
+      assertEquals(first.id, store.next()?.id)
+      val timedOut = requireNotNull(store.next())
+      assertTrue(store.claim(timedOut))
+      timedOut.timedOut = true
+      timedOut.stopped.value = true
+      store.release(timedOut)
+      assertEquals("failed", store.list().single()["state"])
+    }
+  }
+
+  @Test fun discardDeletesOnlyOneDraftBatchAndNotifiesOnce() {
+    TransferStore(folder.root).use { store ->
+      store.stage(listOf(Source.text("one"), Source.text("two")))
+      val drafts = store.list()
+      store.stage(listOf(Source.text("separate")))
+      val remaining = store.list().last()
+      val revision = store.changes.value
+      store.discard(drafts.first()["batch"] as String)
+      assertEquals(revision + 1, store.changes.value)
+      assertEquals(listOf(remaining), store.list())
+      drafts.forEach { assertFalse(File(folder.root, "sources/" + it["id"]).exists()) }
+      store.enqueue(listOf(remaining["id"] as String), "queued")
+      store.discard(remaining["batch"] as String)
+      assertEquals("queued", store.list().single()["state"])
+      assertTrue(File(folder.root, "sources/" + remaining["id"]).exists())
+    }
+  }
+
+  @Test fun canceledReservationWaitsForItsOwnReplyAndCleanupBeforeStopping() = runBlocking {
+    TransferStore(folder.root).use { store ->
+      val server = "https://carryall.test"
+      val options = """{"origin":"$server"}"""
+      for (previous in listOf(null, "expired")) {
+        store.stage(listOf(Source.text("pending")))
+        val id = store.list().single()["id"] as String
+        store.enqueue(listOf(id), options)
+        val old = requireNotNull(store.next())
+        assertTrue(store.claim(old))
+        if (previous != null) store.started(old.token, previous)
+        store.release(old)
+        val row = requireNotNull(store.next())
+        assertTrue(store.claim(row))
+        store.reserving(row.token)
+        val releasing = CountDownLatch(1)
+        val finish = CountDownLatch(1)
+        val worker = async(Dispatchers.Default) {
+          store.runAttempt(row, { pending ->
+            assertEquals("fresh", pending.forServer(server))
+            assertNull(pending.forServer("https://another.test"))
+            releasing.countDown()
+            assertTrue(finish.await(5, TimeUnit.SECONDS))
+          }) {
+            assertNull(store.cancel(id, row.token))
+            assertThrows(IllegalStateException::class.java) { store.started(old.token, "stale") }
+            assertThrows(IllegalStateException::class.java) { store.started(row.token, "fresh") }
+          }
+        }
+        assertTrue(releasing.await(5, TimeUnit.SECONDS))
+        assertFalse(worker.isCompleted)
+        finish.countDown()
+        assertTrue(worker.await())
+        assertNull(store.finishCancellation(row))
+        assertTrue(store.list().isEmpty())
+      }
+    }
+  }
+
+  @Test fun reloadAndCompletionNeverAuthorizeLateRemoteCancellation() = runBlocking {
+    TransferStore(folder.root).use { store ->
+      store.stage(listOf(Source.text("saved")))
+      val id = store.list().single()["id"] as String
+      store.enqueue(listOf(id), "destination")
+      val first = requireNotNull(store.next())
+      assertTrue(store.claim(first))
+      store.reserving(first.token)
+      first.stopped.value = true
+      assertNull(store.cancel(id, first.token))
+      store.release(first)
+      val next = requireNotNull(store.next())
+      assertTrue(store.claim(next))
+      store.started(next.token, "resumed")
+      assertThrows(IllegalStateException::class.java) { store.started(first.token, "resumed") }
+      assertNull(store.finishCancellation(first))
+      store.complete(next.token)
+      assertNull(store.cancel(id, next.token))
+      assertThrows(IllegalStateException::class.java) { store.started(next.token, "resumed") }
+      assertNull(store.finishCancellation(next))
     }
   }
 
@@ -200,7 +336,8 @@ class TransferStoreTest {
       val edited = requireNotNull(store.next())
       assertTrue(store.claim(edited))
       store.started(edited.token, "new reservation")
-      assertEquals("new reservation", store.cancel(first.id, edited.token)?.uploadId)
+      assertNull(store.cancel(first.id, edited.token))
+      assertEquals("new reservation", runBlocking { store.finishCancellation(edited) }?.uploadId)
       assertNull(store.cancel(first.id))
       assertFalse(File(folder.root, "sources/" + first.id).exists())
       assertEquals(ids.last(), store.next()?.id)

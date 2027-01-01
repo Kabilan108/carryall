@@ -1,4 +1,5 @@
 import { Carryall } from "@carryall/client/api";
+import type { Listing } from "@carryall/client/state/items";
 import type { SendRange } from "@carryall/client/uploader";
 import { upload } from "@carryall/client/uploader";
 import type { Failure } from "@carryall/client/view/failures";
@@ -86,6 +87,22 @@ export const shareOptions = (
     target: updateItem.make({ id: existing.id }),
     updateAlias: name,
   });
+};
+
+export const aliasCheck = (
+  saved: typeof Destination.Type | undefined,
+  alias: string,
+  listing: Listing
+) => {
+  if (!saved || saved.updateAlias !== alias) {
+    return null;
+  }
+
+  if (listing.problem !== null) {
+    return "Can’t check this alias while offline. Retry uses the original item.";
+  }
+
+  return listing.revision === null ? "Checking this alias…" : null;
 };
 
 export const aliasOwner = (item: Item) => {

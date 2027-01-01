@@ -63,6 +63,8 @@ class CarryallTransfersModule : Module() {
       }
     }
 
+    AsyncFunction("discard") { batch: String -> store.discard(batch) }
+    AsyncFunction("reserving") { token: String -> store.reserving(token) }
     AsyncFunction("started") { token: String, uploadId: String -> store.started(token, uploadId) }
 
     AsyncFunction("sendRange") Coroutine { token: String, url: String, start: Long, end: Long ->

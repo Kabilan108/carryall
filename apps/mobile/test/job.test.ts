@@ -21,6 +21,7 @@ import {
 import {
   Destination,
   Job,
+  aliasCheck,
   destination,
   runTransfer,
   savedDestination,
@@ -284,6 +285,17 @@ it.effect(
 
       const saved = savedDestination(edited);
       assert.strictEqual(saved?.updateAlias, alias);
+      const loading = { revision: null, items: [], problem: null };
+      assert.strictEqual(
+        aliasCheck(saved, alias, loading),
+        "Checking this alias…"
+      );
+      assert.include(
+        aliasCheck(saved, alias, { ...loading, problem: "offline" }) ?? "",
+        "original item"
+      );
+      assert.isNull(aliasCheck(saved, alias, { ...loading, revision: 1 }));
+      assert.isNull(aliasCheck(saved, "other", loading));
       assert.isTrue(saved?.kept);
       assert.deepStrictEqual(
         saved?.target,

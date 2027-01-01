@@ -1,5 +1,5 @@
 import { TransferFailed } from "@carryall/client/uploader";
-import { Effect, Schema } from "effect";
+import { Deferred, Effect, Schema } from "effect";
 import type { EventSubscription } from "expo";
 import { requireNativeModule } from "expo";
 import { AppRegistry } from "react-native";
@@ -38,6 +38,8 @@ interface Transfers {
   readonly list: () => Promise<readonly Job[]>;
   readonly importFiles: (uris: string[]) => Promise<boolean>;
   readonly enqueue: (ids: string[], options: string) => Promise<void>;
+  readonly discard: (batch: string) => Promise<void>;
+  readonly reserving: (attempt: string) => Promise<void>;
   readonly started: (attempt: string, uploadId: string) => Promise<void>;
   readonly sendRange: (
     attempt: string,
@@ -65,13 +67,20 @@ const layer = clientLayer(origin);
 
 const perform = Effect.fn("mobile.perform")(function* perform(
   job: Job,
-  attempt: string
+  attempt: string,
+  reserved: Deferred.Deferred<string>
 ) {
+  if (job.kind !== "link") {
+    yield* Effect.promise(() => transfers.reserving(attempt));
+  }
+
   yield* runTransfer({
     job,
     origin,
     started: (uploadId) =>
-      Effect.promise(() => transfers.started(attempt, uploadId)),
+      Effect.promise(() => transfers.started(attempt, uploadId)).pipe(
+        Effect.tap(() => Deferred.succeed(reserved, uploadId))
+      ),
     send: ({ path, start, end }) =>
       Effect.tryPromise({
         try: () => transfers.sendRange(attempt, origin + path, start, end),
@@ -94,18 +103,20 @@ const active = (attempt: string) =>
     )
   );
 
-const stopped = (attempt: string) =>
-  Effect.callback<undefined, Schema.SchemaError>((resume) => {
+const stopped = (job: Job) =>
+  Effect.callback<boolean, Schema.SchemaError>((resume) => {
     const check = () => {
       Effect.runFork(
-        active(attempt).pipe(
+        listJobs.pipe(
           Effect.match({
             onFailure: (error) => {
               resume(Effect.fail(error));
             },
-            onSuccess: (job) => {
-              if (job === undefined) {
-                resume(Effect.undefined);
+            onSuccess: (rows) => {
+              const current = rows.find((row) => row.id === job.id);
+
+              if (current === undefined || current.attempt !== job.attempt) {
+                resume(Effect.succeed(current === undefined));
               }
             },
           })
@@ -125,7 +136,20 @@ const execute = Effect.fn("mobile.execute")(function* execute(attempt: string) {
   const job = yield* active(attempt);
 
   if (job !== undefined) {
-    yield* Effect.raceFirst(perform(job, attempt), stopped(attempt));
+    const reserved = yield* Deferred.make<string>();
+
+    const stop = stopped(job).pipe(
+      Effect.flatMap((removed) =>
+        removed && job.kind !== "link"
+          ? Deferred.await(reserved).pipe(
+              Effect.timeoutOption("5 seconds"),
+              Effect.asVoid
+            )
+          : Effect.void
+      )
+    );
+
+    yield* Effect.raceFirst(perform(job, attempt, reserved), stop);
   }
 }, Effect.provide(layer));
 

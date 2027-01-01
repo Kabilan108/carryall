@@ -1,6 +1,8 @@
 package expo.modules.transfers
 
+import java.io.IOException
 import java.io.InputStream
+import java.io.RandomAccessFile
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.util.concurrent.CountDownLatch
@@ -155,6 +157,32 @@ class TransferTest {
       url
     }
     Range.cancel(origin, "offline")
+  }
+
+  @Test fun cancellationInterruptsAnActiveRequestBody() {
+    val file = folder.newFile()
+    RandomAccessFile(file, "rw").use { it.setLength(32L * 1024 * 1024) }
+    ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
+      server.soTimeout = 5000
+      val streaming = CountDownLatch(1)
+      val call = Range.patch(file, "http://127.0.0.1:" + server.localPort, 1, file.length()) {
+        if (it in 1 until file.length()) streaming.countDown()
+      }
+      val sending = FutureTask {
+        assertThrows(IOException::class.java) { call.execute().close() }
+      }
+      thread(isDaemon = true) { sending.run() }
+      server.accept().use { socket ->
+        socket.soTimeout = 5000
+        val reader = socket.getInputStream().bufferedReader()
+        while (!reader.readLine().isNullOrEmpty()) {}
+        assertTrue(reader.read() >= 0)
+        assertTrue(streaming.await(5, TimeUnit.SECONDS))
+        call.cancel()
+        sending.get(5, TimeUnit.SECONDS)
+        assertTrue(call.isCanceled())
+      }
+    }
   }
 
   @Test fun passesThroughRedirectStatusWithoutFollowingIt() {
