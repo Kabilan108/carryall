@@ -76,11 +76,7 @@ export const TableView = ({
 
   return (
     <>
-      <ScrollView
-        horizontal
-        nestedScrollEnabled
-        style={inline && !whole && styles.window}
-      >
+      <ScrollView horizontal nestedScrollEnabled>
         {whole ? (
           <View>
             {header}
@@ -93,7 +89,7 @@ export const TableView = ({
             ListHeaderComponent={header}
             nestedScrollEnabled
             renderItem={({ item, index }) => line(item, false, index)}
-            stickyHeaderIndices={[0]}
+            stickyHeaderIndices={inline ? undefined : [0]}
             windowSize={4}
           />
         )}
@@ -111,6 +107,5 @@ export const TableView = ({
 const styles = StyleSheet.create({
   row: { flexDirection: "row", borderBottomWidth: StyleSheet.hairlineWidth },
   cell: { fontSize: 15, paddingHorizontal: 10, paddingVertical: 8 },
-  window: { height: 240 },
   note: { fontFamily: fonts.regular, fontSize: 14, padding: 10 },
 });
