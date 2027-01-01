@@ -128,12 +128,13 @@ Flags,IntendedVsync,FrameCompleted,
 
         const replay = Effect.fnUntraced(function* replay(
           gfx: string,
-          mem: string
+          mem: string,
+          preview?: boolean
         ) {
           yield* fs.writeFileString(`${directory}/gfxinfo.txt`, gfx);
           yield* fs.writeFileString(`${directory}/meminfo.txt`, mem);
 
-          return yield* analyze(directory);
+          return yield* analyze(directory, preview);
         });
 
         assert.strictEqual(
@@ -145,7 +146,19 @@ Flags,IntendedVsync,FrameCompleted,
           )
         );
 
+        const previewGfx = graphics.replace("carryall.dev", "carryall.preview");
+        const previewMem = memory.replace("carryall.dev", "carryall.preview");
+        assert.strictEqual(
+          yield* replay(previewGfx, previewMem, true),
+          yield* replay(graphics, memory)
+        );
+        assert.instanceOf(
+          yield* Effect.flip(replay(previewGfx, memory, true)),
+          CannotStart
+        );
+
         for (const [gfx, mem] of [
+          [previewGfx, previewMem],
           [graphics, memory.replace("321", "456")],
           [graphics, memory.replace("carryall.dev", "carryall")],
           [graphics.replace("carryall.dev", "carryall"), memory],

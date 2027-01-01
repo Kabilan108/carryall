@@ -21,6 +21,8 @@ import { Emulator } from "./dev.ts";
 
 const packageName = "dev.kabilan.carryall.dev";
 
+const previewPackage = "dev.kabilan.carryall.preview";
+
 const decimal = Schema.is(Schema.String.check(Schema.isPattern(/^\d+$/u)));
 
 const timestamp = (value: string | undefined) => {
@@ -193,7 +195,11 @@ export const session = Effect.fnUntraced(
   )
 );
 
-const devPid = (text: string, service: "gfxinfo" | "meminfo") => {
+const processId = (
+  text: string,
+  service: "gfxinfo" | "meminfo",
+  expected: string
+) => {
   const headers = [
     ...text.matchAll(
       /(?<kind>Graphics info for|MEMINFO in) pid (?<pid>[1-9]\d*) \[(?<name>[^\]]+)\]/gu
@@ -203,7 +209,7 @@ const devPid = (text: string, service: "gfxinfo" | "meminfo") => {
   const app = headers[0]?.groups;
   const kind = service === "gfxinfo" ? "Graphics info for" : "MEMINFO in";
 
-  return headers.length === 1 && app?.name === packageName && app.kind === kind
+  return headers.length === 1 && app?.name === expected && app.kind === kind
     ? app.pid
     : undefined;
 };
@@ -228,7 +234,7 @@ const dump = Effect.fnUntraced(
       Stream.runCollect
     )).join("");
 
-    const pid = devPid(text, service);
+    const pid = processId(text, service, packageName);
 
     if ((yield* child.exitCode) !== 0 || pid === undefined) {
       return yield* new CannotStart({
@@ -244,16 +250,23 @@ const dump = Effect.fnUntraced(
   Effect.timeout("15 seconds")
 );
 
-export const analyze = Effect.fnUntraced(function* analyze(directory: string) {
+export const analyze = Effect.fnUntraced(function* analyze(
+  directory: string,
+  preview?: boolean
+) {
   const fs = yield* FileSystem.FileSystem;
   const graphics = yield* fs.readFileString(`${directory}/gfxinfo.txt`);
   const memory = yield* fs.readFileString(`${directory}/meminfo.txt`);
 
-  const appPid = devPid(graphics, "gfxinfo");
+  const expected = preview === true ? previewPackage : packageName;
+  const appPid = processId(graphics, "gfxinfo", expected);
 
-  if (appPid === undefined || devPid(memory, "meminfo") !== appPid) {
+  if (
+    appPid === undefined ||
+    processId(memory, "meminfo", expected) !== appPid
+  ) {
     return yield* new CannotStart({
-      message: "Both dumps must identify the same Carryall Dev process.",
+      message: `Both dumps must identify the same ${expected} process.`,
     });
   }
 
@@ -321,9 +334,17 @@ const performance = Command.make("performance").pipe(
     collect("capture"),
     Command.make(
       "analyze",
-      { directory: Argument.String("directory") },
-      ({ directory }) =>
-        analyze(directory).pipe(Effect.flatMap((json) => Console.log(json)))
+      {
+        directory: Argument.String("directory"),
+        preview: Flag.Boolean("preview").pipe(
+          Flag.withDescription("Read dumps from Carryall Preview"),
+          Flag.withDefault(false)
+        ),
+      },
+      ({ directory, preview }) =>
+        analyze(directory, preview).pipe(
+          Effect.flatMap((json) => Console.log(json))
+        )
     ),
   ])
 );

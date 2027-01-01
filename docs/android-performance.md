@@ -37,6 +37,28 @@ Recompute a capture offline with its printed directory. The two dumps must ident
 direnv exec "$PWD" bun "$perf" analyze .data/capture-REPLACE-ME
 ```
 
+## Standalone preview
+
+Use the same fixtures and gestures with Carryall Preview connected to an isolated server. Check the APK's embedded origin and the first tile before starting. The preview runs without Metro, so the development launcher cannot identify its device. Select the test device explicitly and keep a separate directory for every run.
+
+Set `serial` to the test device shown in T3. With the grid at the top, run the first block, perform the three swipes, then run the second block.
+
+```sh
+trial=$(mktemp -d)
+app=dev.kabilan.carryall.preview
+direnv exec "$PWD" adb -s "$serial" shell dumpsys gfxinfo "$app" reset > "$trial/reset.txt"
+```
+
+```sh
+direnv exec "$PWD" adb -s "$serial" shell dumpsys gfxinfo "$app" framestats > "$trial/gfxinfo.txt"
+direnv exec "$PWD" adb -s "$serial" shell dumpsys meminfo "$app" > "$trial/meminfo.txt"
+direnv exec "$PWD" bun apps/mobile/scripts/performance.ts analyze "$trial" --preview
+```
+
+Check that the reset and capture process IDs match. The offline analyzer refuses mixed packages, mixed processes and production dumps. Record the device, Android version, renderer, display rate and APK hash alongside the raw data. On an emulator with a saved snapshot, compare its clock with the server before interpreting dates or expiry.
+
+## Reading the results
+
 For comparisons, repeat the reset, gesture and capture at least three times per build under the same conditions. Alternate builds and report the number of valid trials, median and minimum to maximum for each metric. Keep each trial's raw paths, frame count and any reason for excluding it. A single run describes only that observation.
 
 - For the full drill, use Android's `android.p50Ms`, `p90Ms`, `p95Ms` and `p99Ms` in milliseconds since reset. Missing fields give null. `android.percent` is 100 times Android's non-legacy Janky frames divided by Total frames rendered since reset. Missing counts, a zero denominator or jank above total give null.
