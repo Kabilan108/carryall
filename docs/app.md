@@ -16,6 +16,7 @@ Build this first. From Android's share menu, send a link, text or a batch of fil
 
 - Show Recent and Kept as a thumbnail grid grouped by day. Search opens the version that matched and highlights the match.
 - Start with nothing selected. Picking a file opens a drawer over the grid. Pull it up for details or down to dismiss it. Keep Delete, View and Download within thumb reach at the bottom. Use a red icon for Delete and always ask first.
+- Fit the drawer to the details when a file has no preview. Keep actions at the bottom.
 - Show a larger image preview in the drawer. Play recordings and videos there too.
 - Drag a handle along the right edge to scroll by day. Show the day under the thumb as it moves.
 - Filter by machine and by who added the file. Use the server's `deviceKinds` to choose machine icons.

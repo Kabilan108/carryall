@@ -1,7 +1,18 @@
-import { nameOf, webAddress } from "@carryall/client/view/files";
+import {
+  hasContents,
+  nameOf,
+  previewOf,
+  webAddress,
+} from "@carryall/client/view/files";
 import type { Entry } from "@carryall/client/view/listing";
 import type { Item } from "@carryall/contracts/domain";
 import { Option, Schema } from "effect";
+
+export const drawerPreview = ({
+  item,
+  version,
+}: Pick<Entry, "item" | "version">) =>
+  hasContents(item, version) ? "archive" : previewOf(item, version);
 
 export const afterPull = (
   expanded: boolean,

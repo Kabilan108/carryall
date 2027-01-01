@@ -1,9 +1,9 @@
 import { nameOf, versionAndSize } from "@carryall/client/view/files";
-import type { Entry } from "@carryall/client/view/listing";
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { ChevronDown, ChevronUp, X } from "lucide-react-native";
-import type { ComponentRef, ReactNode } from "react";
+import type { ComponentRef } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { ViewStyle } from "react-native";
 import {
   AccessibilityInfo,
   BackHandler,
@@ -30,13 +30,10 @@ import { scheduleOnRN } from "react-native-worklets";
 
 import type { ActionProps } from "./drawer-actions.tsx";
 import { Actions } from "./drawer-actions.tsx";
-import { afterPull } from "./drawer-behavior.ts";
+import { afterPull, drawerPreview } from "./drawer-behavior.ts";
 import { Details } from "./drawer-details.tsx";
+import { Preview } from "./preview.tsx";
 import { fonts, useTheme } from "./theme.ts";
-
-interface DrawerProps extends Omit<ActionProps, "entry"> {
-  readonly renderPreview: (entry: Entry) => ReactNode;
-}
 
 const openSheet = SlideInDown.duration(230);
 
@@ -46,7 +43,7 @@ const dim = FadeIn.duration(190);
 
 const undim = FadeOut.duration(160);
 
-const usePull = (height: number, dismiss: () => void) => {
+const usePull = (height: number, compact: boolean, dismiss: () => void) => {
   const [expanded, setExpanded] = useState(false);
   const gap = Math.max(24, Math.min(height - 360, Math.round(height * 0.32)));
   const offset = useSharedValue(1);
@@ -59,8 +56,9 @@ const usePull = (height: number, dismiss: () => void) => {
       return;
     }
 
-    setExpanded(next === "expand");
-    offset.set(withTiming(next === "expand" ? 0 : 1, { duration: 190 }));
+    const expand = !compact && next === "expand";
+    setExpanded(expand);
+    offset.set(withTiming(expand ? 0 : 1, { duration: 190 }));
   };
 
   const pan = usePanGesture({
@@ -68,7 +66,7 @@ const usePull = (height: number, dismiss: () => void) => {
     failOffsetX: [-20, 20],
     onActivate: () => {
       "worklet";
-      start.set(offset.get());
+      start.set(compact ? 1 : offset.get());
     },
     onUpdate: ({ translationY }) => {
       "worklet";
@@ -87,8 +85,9 @@ const usePull = (height: number, dismiss: () => void) => {
     },
   });
 
-  const motion = useAnimatedStyle(() => ({
-    height: height - gap * Math.min(1, offset.get()),
+  const motion = useAnimatedStyle<ViewStyle>(() => ({
+    height: compact ? "auto" : height - gap * Math.min(1, offset.get()),
+    maxHeight: height,
     transform: [{ translateY: gap * Math.max(0, offset.get() - 1) }],
   }));
 
@@ -102,12 +101,9 @@ const usePull = (height: number, dismiss: () => void) => {
   };
 };
 
-const Sheet = ({
-  app,
-  entry,
-  onAction,
-  renderPreview,
-}: DrawerProps & { readonly entry: Entry }) => {
+const Sheet = ({ app, entry, onAction }: ActionProps) => {
+  const kind = drawerPreview(entry);
+  const compact = kind === "none";
   const { item, version } = entry;
   const select = useAtomSet(app.selection);
   const c = useTheme();
@@ -122,8 +118,14 @@ const Sheet = ({
     );
   }, [item.id, select]);
 
-  const { pan, motion, expanded, toggle } = usePull(available, dismiss);
+  const { pan, motion, expanded, toggle } = usePull(
+    available,
+    compact,
+    dismiss
+  );
+
   const Arrow = expanded ? ChevronDown : ChevronUp;
+  const hint = expanded ? "Show preview" : "Expand details";
 
   useEffect(() => {
     Keyboard.dismiss();
@@ -172,15 +174,20 @@ const Sheet = ({
       >
         <GestureDetector gesture={pan}>
           <View collapsable={false}>
-            <Pressable accessible={false} focusable={false} onPress={toggle}>
+            <Pressable
+              accessible={false}
+              focusable={false}
+              disabled={compact}
+              onPress={toggle}
+            >
               <View style={[styles.grip, { backgroundColor: c.dim }]} />
             </Pressable>
             <View style={styles.heading}>
               <Pressable
-                accessibilityRole="button"
-                accessibilityState={{ expanded }}
-                accessibilityHint={expanded ? "Show preview" : "Expand details"}
-                onPress={toggle}
+                accessibilityRole={compact ? "header" : "button"}
+                accessibilityState={compact ? undefined : { expanded }}
+                accessibilityHint={compact ? undefined : hint}
+                onPress={compact ? undefined : toggle}
                 ref={header}
                 style={styles.summary}
               >
@@ -199,7 +206,7 @@ const Sheet = ({
                     {item.kept && " · Kept"}
                   </Text>
                 </View>
-                <Arrow color={c.dim} size={20} />
+                {!compact && <Arrow color={c.dim} size={20} />}
               </Pressable>
               <Pressable
                 accessibilityRole="button"
@@ -213,20 +220,25 @@ const Sheet = ({
             </View>
           </View>
         </GestureDetector>
-        <View style={styles.flex}>
-          <View
-            key={version.number}
-            style={[
-              styles.preview,
-              {
-                height: Math.round((available - bottom) * 0.36),
-                backgroundColor: c.well,
-              },
-            ]}
+        <View style={compact ? styles.compact : styles.flex}>
+          {!compact && (
+            <View
+              key={version.number}
+              style={[
+                styles.preview,
+                {
+                  height: Math.round((available - bottom) * 0.36),
+                  backgroundColor: c.well,
+                },
+              ]}
+            >
+              <Preview app={app} entry={entry} kind={kind} />
+            </View>
+          )}
+          <ScrollView
+            contentContainerStyle={styles.body}
+            style={compact ? styles.compact : styles.flex}
           >
-            {renderPreview(entry)}
-          </View>
-          <ScrollView contentContainerStyle={styles.body} style={styles.flex}>
             <Details app={app} entry={entry} />
           </ScrollView>
         </View>
@@ -236,7 +248,7 @@ const Sheet = ({
   );
 };
 
-export const Drawer = (props: DrawerProps) => {
+export const Drawer = (props: Omit<ActionProps, "entry">) => {
   const selected = useAtomValue(props.app.selected);
 
   return (
@@ -252,6 +264,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
+  compact: { flexShrink: 1, flexGrow: 0 },
   flex: { flex: 1 },
   grip: {
     alignSelf: "center",

@@ -278,7 +278,7 @@ export const createApp = (platform: Platform) => {
     platform.copy(text).pipe(
       Effect.andThen(notices.announce(done)),
       Effect.catchTag("CopyFailed", () =>
-        notices.complain("This browser didn’t allow copying")
+        notices.complain("Couldn’t copy to the clipboard")
       )
     );
 

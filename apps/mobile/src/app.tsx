@@ -11,7 +11,6 @@ import { useDownloads } from "./downloads.tsx";
 import { Drawer } from "./drawer.tsx";
 import { Gallery } from "./gallery.tsx";
 import { mobileApp } from "./platform.ts";
-import { Preview } from "./preview.tsx";
 import { ShareInbox, pickFiles } from "./share-inbox.tsx";
 import { useTheme } from "./theme.ts";
 import { origin } from "./transfers.ts";
@@ -25,11 +24,7 @@ const Home = () => {
     <>
       <Gallery app={app} onAdd={pickFiles} update={update} />
       <ShareInbox app={app} />
-      <Drawer
-        app={app}
-        onAction={onAction}
-        renderPreview={(entry) => <Preview app={app} entry={entry} />}
-      />
+      <Drawer app={app} onAction={onAction} />
       {overlay}
     </>
   );

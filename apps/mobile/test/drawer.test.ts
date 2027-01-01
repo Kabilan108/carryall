@@ -14,6 +14,7 @@ import {
 import {
   afterPull,
   deletePrompt,
+  drawerPreview,
   linkAddress,
 } from "../src/drawer-behavior.ts";
 import { mobileApp } from "../src/platform.ts";
@@ -26,6 +27,34 @@ it("opens details on a pull or flick up and dismisses from either position", () 
   assert.strictEqual(afterPull(true, 80, 0), "dismiss");
   assert.strictEqual(afterPull(false, 16, 820), "dismiss");
 });
+
+it.effect("reserves space only for previews of the selected version", () =>
+  Effect.gen(function* test() {
+    const server = yield* startServer(yield* temporaryFolder);
+    const target = alias("builds");
+    yield* put(server, { target, fileName: "changes.md", contents: "Notes" });
+    yield* put(server, { target, fileName: "source.zip", contents: "Archive" });
+
+    const item = yield* put(server, {
+      target,
+      fileName: "garden-release.apk",
+      contents: "Build",
+      mediaType: "application/vnd.android.package-archive",
+    });
+
+    assert.sameDeepMembers(
+      item.versions.map((version) => [
+        version.fileName,
+        drawerPreview({ item, version }),
+      ]),
+      [
+        ["changes.md", "text"],
+        ["garden-release.apk", "none"],
+        ["source.zip", "archive"],
+      ]
+    );
+  }).pipe(Effect.provide(TestPlatform))
+);
 
 it.effect("only hands web addresses on link items to Android", () =>
   Effect.gen(function* test() {
