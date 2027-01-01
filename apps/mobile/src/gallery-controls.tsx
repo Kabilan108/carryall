@@ -3,6 +3,7 @@ import { plural } from "@carryall/client/view/days";
 import { senderNames } from "@carryall/client/view/files";
 import type { DeviceKind, Sender } from "@carryall/contracts/domain";
 import { useAtom, useAtomValue } from "@effect/atom-react";
+import { AsyncResult } from "effect/reactivity";
 import type { LucideIcon } from "lucide-react-native";
 import {
   Bot,
@@ -142,14 +143,14 @@ export const Header = ({ app }: { readonly app: App }) => {
   const [kept, openPlace] = useAtom(app.openPlace);
   const { search } = useAtomValue(app.contents);
   const { total } = useAtomValue(app.onScreen);
-  const searching = search.words !== "";
+  const busy = useAtomValue(app.searchAnswer, AsyncResult.isWaiting);
   let title = "Carryall";
 
-  if (searching) {
+  if (search.words !== "") {
     title = search.pending ? "Searching" : plural(total, "result");
 
     if (search.failed) {
-      title = "Search";
+      title = busy ? "Searching" : "Search";
     }
   }
 
@@ -257,7 +258,8 @@ export const SearchBar = ({
           placeholder="Search files"
           placeholderTextColor={c.dim}
           returnKeyType="search"
-          selectionColor={c.amber}
+          selectionColor={c.raise}
+          cursorColor={c.ink}
           style={[styles.flex, styles.label, { color: c.ink }]}
           value={query}
         />

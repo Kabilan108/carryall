@@ -83,7 +83,7 @@ const Sheet = ({
     <Text
       allowFontScaling={false}
       numberOfLines={10}
-      style={[styles.sheet, { backgroundColor: theme.ink, color: theme.page }]}
+      style={[styles.sheet, { backgroundColor: theme.raise, color: theme.ink }]}
     >
       {text}
     </Text>

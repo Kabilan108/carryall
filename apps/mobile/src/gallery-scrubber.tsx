@@ -1,7 +1,7 @@
 import type { RailDay } from "@carryall/client/view/listing";
 import { ChevronsUpDown } from "lucide-react-native";
 import type { Ref } from "react";
-import { useImperativeHandle, useRef, useState } from "react";
+import { useEffect, useImperativeHandle, useRef, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 
 import { dayAt, gutter } from "./gallery-layout.ts";
@@ -52,7 +52,15 @@ export const Scrubber = ({
     []
   );
 
-  if (travel < handle || range <= 0 || !day) {
+  const hidden = travel < handle || range <= 0 || !day;
+  useEffect(() => {
+    if (hidden) {
+      start.current = null;
+      setHeld(false);
+    }
+  }, [hidden]);
+
+  if (hidden) {
     return null;
   }
 
@@ -109,6 +117,7 @@ export const Scrubber = ({
         }}
         onResponderRelease={release}
         onResponderTerminate={release}
+        onResponderTerminationRequest={() => false}
         onStartShouldSetResponder={() => true}
         style={styles.target}
       >
