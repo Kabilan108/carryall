@@ -357,6 +357,7 @@ export const createApp = (platform: Platform) => {
     origin,
     place,
     query: setQuery,
+    searchAnswer: search.answer,
     selected,
     selection,
     textPreview,
