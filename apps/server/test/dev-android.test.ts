@@ -52,11 +52,46 @@ describe("Android development", () => {
     }).pipe(Effect.provide(TestPlatform))
   );
 
+  it.live("checks the phone forward address as well as loopback", () =>
+    Effect.gen(function* test() {
+      const directory = yield* temporaryFolder;
+      const secondary = "127.0.0.2";
+
+      const both = choosePort([loopback, secondary], "metro").pipe(
+        Effect.provide(
+          ConfigProvider.layer(
+            ConfigProvider.fromEnv({ env: { XDG_CACHE_HOME: directory } })
+          )
+        )
+      );
+
+      const first = yield* Effect.scoped(both);
+      yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          Bun.listen({
+            hostname: secondary,
+            port: first,
+            socket: {
+              data: (socket) => {
+                socket.end();
+              },
+            },
+          })
+        ),
+        (server) =>
+          Effect.sync(() => {
+            server.stop(true);
+          })
+      );
+      assert.notStrictEqual(yield* both, first);
+    }).pipe(Effect.provide(TestPlatform))
+  );
+
   it.live("allocates distinct ports before either Metro has bound", () =>
     Effect.gen(function* test() {
       const directory = yield* temporaryFolder;
 
-      const reserve = choosePort(loopback, "metro").pipe(
+      const reserve = choosePort([loopback], "metro").pipe(
         Effect.provide(
           ConfigProvider.layer(
             ConfigProvider.fromEnv({ env: { XDG_CACHE_HOME: directory } })

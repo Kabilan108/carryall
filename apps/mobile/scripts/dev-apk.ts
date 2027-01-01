@@ -48,14 +48,14 @@ const nativeFingerprint = Effect.gen(function* nativeFingerprint() {
 });
 
 export const run = Effect.fnUntraced(function* run(
-  command: ChildProcess.Command
+  command: ChildProcess.StandardCommand
 ) {
   const child = yield* command;
   const code = yield* child.exitCode;
 
   if (code !== 0) {
     return yield* new CannotStart({
-      message: `${String(command)} exited with code ${code}.`,
+      message: `${command.command} exited with code ${code}.`,
     });
   }
 

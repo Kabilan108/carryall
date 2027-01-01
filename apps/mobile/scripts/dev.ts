@@ -126,6 +126,7 @@ const reverse = Effect.fnUntraced(function* reverse(
           ? run(adb("--remove", address))
           : Effect.void
       ),
+      Effect.timeout("5 seconds"),
       Effect.catch(() =>
         Console.error(`Check adb -s ${serial} reverse --list for ${address}.`)
       )
@@ -170,7 +171,12 @@ const serve = Effect.fnUntraced(function* serve(
   apk: string
 ) {
   const fs = yield* FileSystem.FileSystem;
-  const port = yield* choosePort(loopback, "metro");
+
+  const port = yield* choosePort(
+    serial === null ? [loopback, new URL(server.url).hostname] : [loopback],
+    "metro"
+  );
+
   const { api, metro, launch } = addresses(server, serial, port);
 
   const child = yield* ChildProcess.make(
@@ -303,14 +309,8 @@ const dev = Command.make(
     }
 
     return yield* withDevServer(
-      { empty: false, fresh: false },
+      { empty: false, fresh: false, phone: serial === null },
       Effect.fnUntraced(function* startAndroid(server: DevServer) {
-        if (serial === null && new URL(server.url).hostname === loopback) {
-          return yield* new CannotStart({
-            message: "Connect to Tailscale or choose --emulator emulator-PORT.",
-          });
-        }
-
         const apk = yield* developmentApk(architecture);
 
         return yield* serve(server, serial, architecture, apk);

@@ -51,12 +51,6 @@ export interface DevServer {
 
 const services = Layer.mergeAll(BunServices.layer, FetchHttpClient.layer);
 
-export const runDev = <E>(
-  program: Effect.Effect<void, E, Layer.Success<typeof services>>
-) => {
-  BunRuntime.runMain(program.pipe(Effect.provide(services)));
-};
-
 export class CannotStart extends Schema.TaggedError<CannotStart>()(
   "CannotStart",
   {
@@ -64,6 +58,25 @@ export class CannotStart extends Schema.TaggedError<CannotStart>()(
     cause: Schema.optional(Schema.Defect()),
   }
 ) {}
+
+export const runDev = <E>(
+  program: Effect.Effect<void, E, Layer.Success<typeof services>>
+) => {
+  BunRuntime.runMain(
+    program.pipe(
+      Effect.catchIf(Schema.is(CannotStart), ({ message }) =>
+        Console.error(message).pipe(
+          Effect.andThen(
+            Effect.sync(() => {
+              process.exitCode = 1;
+            })
+          )
+        )
+      ),
+      Effect.provide(services)
+    )
+  );
+};
 
 export const tryLock = Effect.fnUntraced(function* tryLock(
   path: string,
@@ -122,7 +135,7 @@ export const cache = Config.NonEmptyString("XDG_CACHE_HOME").pipe(
 );
 
 export const choosePort = Effect.fnUntraced(function* choosePort(
-  host: string,
+  hosts: readonly [string, ...string[]],
   service: "page" | "metro"
 ) {
   const start = Number(Bun.hash(root) % BigInt(portCount));
@@ -134,7 +147,11 @@ export const choosePort = Effect.fnUntraced(function* choosePort(
   for (let step = 0; step < portCount; step += 1) {
     const port = base + ((start + step) % portCount);
 
-    if (yield* Effect.isFailure(tryPort(host, port))) {
+    if (
+      yield* Effect.isFailure(
+        Effect.all(hosts.map((host) => tryPort(host, port)))
+      )
+    ) {
       continue;
     }
 
@@ -254,7 +271,7 @@ const keepRunning = Effect.fnUntraced(function* keepRunning(
 });
 
 export const withDevServer = <E, R>(
-  { empty, fresh }: { empty: boolean; fresh: boolean },
+  { empty, fresh, phone }: { empty: boolean; fresh: boolean; phone?: boolean },
   use: (server: DevServer, existing: boolean) => Effect.Effect<void, E, R>
 ) =>
   Effect.scoped(
@@ -262,6 +279,12 @@ export const withDevServer = <E, R>(
       const fs = yield* FileSystem.FileSystem;
       yield* fs.makeDirectory(folder, { recursive: true });
       const host = yield* tailnetAddress;
+
+      if (phone === true && host === loopback) {
+        return yield* new CannotStart({
+          message: "Connect to Tailscale or choose --emulator emulator-PORT.",
+        });
+      }
 
       if (!(yield* tryLock(`${folder}/server.lock`))) {
         const server = yield* findRunning(host);
@@ -283,7 +306,7 @@ export const withDevServer = <E, R>(
         yield* addSamples;
       }
 
-      const port = yield* choosePort(host, "page");
+      const port = yield* choosePort([host], "page");
       const serverPort = yield* tryPort(loopback, 0);
       const url = `http://${host}:${port}`;
 
@@ -358,17 +381,5 @@ const dev = Command.make(
 );
 
 if (import.meta.main) {
-  runDev(
-    Command.run(dev, { version: "dev" }).pipe(
-      Effect.catchTag("CannotStart", ({ message }) =>
-        Console.error(message).pipe(
-          Effect.andThen(
-            Effect.sync(() => {
-              process.exitCode = 1;
-            })
-          )
-        )
-      )
-    )
-  );
+  runDev(Command.run(dev, { version: "dev" }));
 }
