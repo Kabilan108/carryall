@@ -460,12 +460,13 @@ describe("a failing drive", () => {
       }).pipe(Effect.provide(TestPlatform))
   );
 
-  it.effect.each(["the same", "another"])(
+  it.effect.each(["the same", "the same, after failing twice,", "another"])(
     "never trusts a file left behind by a failed finish, %s upload",
     (next) =>
       Effect.gen(function* test() {
         const folder = yield* temporaryFolder;
         const fs = yield* FileSystem.FileSystem;
+        let opens = true;
 
         yield* Effect.gen(function* fail() {
           const uploads = yield* Uploads;
@@ -477,9 +478,19 @@ describe("a failing drive", () => {
             Exit.hasDies(yield* Effect.exit(uploads.finish(left.id, null)))
           );
 
+          if (next.includes("twice")) {
+            opens = false;
+
+            assert.isTrue(
+              Exit.hasDies(yield* Effect.exit(uploads.finish(left.id, null)))
+            );
+
+            opens = true;
+          }
+
           yield* fs.writeFileString(blobs.blobPath(sha256("abc")), "xbc");
 
-          if (next === "the same") {
+          if (next !== "another") {
             const failure = yield* Effect.flip(
               uploads.finish(left.id, sha256("abc"))
             );
@@ -494,6 +505,8 @@ describe("a failing drive", () => {
         }).pipe(
           Effect.provide(
             uploadsOn(folder, {
+              beforeOpening: (flag) =>
+                !opens && flag === "r+" ? broken : Effect.void,
               syncAt: firstSyncIn(`${folder}/blobs/`, broken),
             })
           )

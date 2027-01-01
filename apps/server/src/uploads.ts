@@ -496,8 +496,10 @@ const make = Effect.gen(function* make() {
           yield* createFile(id);
         }
 
+        const { hashed } = writer;
+        writer.hashed = nothingHashed();
         const syncing = yield* startSync(id, writer);
-        const sha256 = yield* blobs.hash(id, writer.hashed);
+        const sha256 = yield* blobs.hash(id, hashed);
         yield* Effect.orDie(Fiber.join(syncing));
         writer.syncing = null;
 
@@ -507,15 +509,12 @@ const make = Effect.gen(function* make() {
           return yield* new HashMismatch({ actual: sha256, expected });
         }
 
-        const uploaded = yield* items
-          .add({ ...row, sha256, uploadId: id, url: null })
-          .pipe(
-            Effect.onError(() =>
-              Effect.sync(() => {
-                writer.hashed = nothingHashed();
-              })
-            )
-          );
+        const uploaded = yield* items.add({
+          ...row,
+          sha256,
+          uploadId: id,
+          url: null,
+        });
 
         writers.delete(id);
 
