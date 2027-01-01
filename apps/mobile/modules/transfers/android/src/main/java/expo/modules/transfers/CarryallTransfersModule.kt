@@ -31,12 +31,16 @@ class CarryallTransfersModule : Module() {
       }
       listeners.launch {
         store.progress.filterNotNull().collect {
-          sendEvent("onProgress", mapOf("id" to it.id, "sent" to it.sent.toDouble()))
+          sendEvent("onProgress", mapOf("attempt" to it.token, "sent" to it.sent.toDouble()))
         }
       }
     }
 
     OnDestroy { listeners.cancel() }
+
+    Function("ready") {
+      UploadService.ready(checkNotNull(appContext.reactContext))
+    }
 
     AsyncFunction("list") { store.list() }
 
@@ -51,14 +55,14 @@ class CarryallTransfersModule : Module() {
       UploadService.start(context)
     }
 
-    AsyncFunction("started") { id: String, uploadId: String -> store.started(id, uploadId) }
+    AsyncFunction("started") { token: String, uploadId: String -> store.started(token, uploadId) }
 
-    AsyncFunction("sendRange") Coroutine { id: String, url: String, start: Long, end: Long ->
-      withContext(Dispatchers.IO) { store.sendRange(id, url, start, end) }
+    AsyncFunction("sendRange") Coroutine { token: String, url: String, start: Long, end: Long ->
+      withContext(Dispatchers.IO) { store.sendRange(token, url, start, end) }
     }
 
-    AsyncFunction("complete") { id: String -> store.remove(id) }
-    AsyncFunction("fail") { id: String, problem: String -> store.fail(id, problem) }
+    AsyncFunction("complete") { token: String -> store.complete(token) }
+    AsyncFunction("fail") { token: String, problem: String -> store.fail(token, problem) }
     AsyncFunction("cancel") { id: String -> store.remove(id) }
 
     AsyncFunction("recover") {

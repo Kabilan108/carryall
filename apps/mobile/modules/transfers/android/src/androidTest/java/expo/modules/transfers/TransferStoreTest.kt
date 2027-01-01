@@ -8,7 +8,13 @@ import android.os.Build
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import java.io.IOException
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -35,7 +41,7 @@ class TransferStoreTest {
       val id = rows[2]["id"] as String
       store.enqueue(id, "destination")
       assertTrue(store.claim(requireNotNull(store.next())))
-      store.started(id, "upload")
+      store.started(store.list().last()["attempt"] as String, "upload")
       store.enqueue(rows[0]["id"] as String, "other")
       id
     }
@@ -46,7 +52,8 @@ class TransferStoreTest {
       assertEquals(active, original.id)
       assertEquals("upload", store.list().last()["uploadId"])
       assertEquals("destination", store.list().last()["options"])
-      store.fail(active, "offline")
+      assertTrue(store.claim(original))
+      store.fail(original, "offline")
       assertNotEquals(active, store.next()?.id)
       store.enqueue(active, "destination")
       assertEquals("upload", store.list().last()["uploadId"])
@@ -65,14 +72,84 @@ class TransferStoreTest {
       store.enqueue(id, "destination")
       val first = requireNotNull(store.next())
       assertTrue(store.claim(first))
-      store.fail(id, "offline")
+      store.fail(first, "offline")
       store.enqueue(id, "destination")
       val retry = requireNotNull(store.next())
       assertTrue(store.claim(retry))
       store.fail(first, "late callback")
-      assertTrue(store.sending(id))
+      assertTrue(store.sending(retry))
       store.fail(retry, "interrupted")
       assertEquals("interrupted", store.list().single()["problem"])
+    }
+  }
+
+  @Test fun reloadStopsThePatchAndOnlyTheNewAttemptCanChangeTheRow() {
+    TransferStore(folder.root).use { store ->
+      store.stage(listOf(Source.text("hello")))
+      val id = store.list().single()["id"] as String
+      store.enqueue(id, "destination")
+      val first = requireNotNull(store.next())
+      assertTrue(store.claim(first))
+      store.started(first.token, "pending")
+      assertFalse(store.claim(requireNotNull(store.next())))
+      ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
+        server.soTimeout = 5000
+        val sending = FutureTask {
+          assertThrows(IOException::class.java) {
+            store.sendRange(first.token, "https://127.0.0.1:" + server.localPort, 0, 5)
+          }
+        }
+        thread(isDaemon = true) { sending.run() }
+        server.accept().use {
+          store.release(first)
+          sending.get(5, TimeUnit.SECONDS)
+        }
+      }
+      assertFalse(store.sending(first))
+      assertNull(store.list().single()["attempt"])
+      val retry = requireNotNull(store.next())
+      assertTrue(store.claim(retry))
+      assertNotEquals(first.token, retry.token)
+      store.release(first)
+      store.fail(first.token, "late failure")
+      store.complete(first.token)
+      assertThrows(IllegalStateException::class.java) { store.started(first.token, "late") }
+      assertThrows(IllegalStateException::class.java) { store.sendRange(first.token, "bad", 0, 5) }
+      assertTrue(store.sending(retry))
+      assertEquals("pending", store.list().single()["uploadId"])
+      assertEquals("hello", File(folder.root, "sources/" + id).readText())
+      store.complete(retry.token)
+      assertNull(store.next())
+    }
+  }
+
+  @Test fun coldRestartWithNoRuntimePreservesTheReservationAndRemainingQueue() {
+    TransferStore(folder.root).use { store ->
+      store.stage(listOf(Source.text("first"), Source.text("second")))
+      store.list().forEach { store.enqueue(it["id"] as String, "saved") }
+      val active = requireNotNull(store.next())
+      assertTrue(store.claim(active))
+      store.started(active.token, "pending")
+    }
+    TransferStore(folder.root).use { store ->
+      val interrupted = requireNotNull(store.next())
+      runBlocking {
+        assertFalse(store.runAttempt(interrupted) { error("React failed to load") })
+        assertFalse(store.runAttempt(interrupted) {
+          assertTrue(store.claim(interrupted))
+          error("Could not dispatch headless task")
+        })
+      }
+      assertEquals(listOf("sending", "queued"), store.list().map { it["state"] })
+      assertNull(store.list().first()["attempt"])
+    }
+    TransferStore(folder.root).use { store ->
+      val resumed = requireNotNull(store.next())
+      assertTrue(store.claim(resumed))
+      assertEquals("pending", store.list().first()["uploadId"])
+      assertEquals("saved", store.list().first()["options"])
+      store.complete(resumed.token)
+      assertNotEquals(resumed.id, store.next()?.id)
     }
   }
 

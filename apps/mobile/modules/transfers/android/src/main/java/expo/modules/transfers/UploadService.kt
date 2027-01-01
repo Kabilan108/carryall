@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.ServiceInfo
 import android.net.Uri
 import android.os.Build
@@ -17,22 +18,40 @@ import com.facebook.react.interfaces.TaskInterface
 import com.facebook.react.jstasks.HeadlessJsTaskConfig
 import com.facebook.react.jstasks.HeadlessJsTaskContext
 import com.facebook.react.jstasks.HeadlessJsTaskEventListener
+import java.lang.ref.WeakReference
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 
 internal suspend fun TaskInterface<Void>.awaitStartup() {
   runInterruptible(Dispatchers.IO) {
     check(waitForCompletion(60, TimeUnit.SECONDS) && isCompleted() && !isCancelled())
     getError()?.let { throw it }
+  }
+}
+
+internal suspend fun TransferStore.runAttempt(row: Upload, dispatch: suspend () -> Unit): Boolean {
+  try {
+    dispatch()
+    return true
+  } catch (error: Exception) {
+    currentCoroutineContext().ensureActive()
+    return false
+  } finally {
+    release(row)
   }
 }
 
@@ -85,7 +104,7 @@ class UploadService : Service() {
     scope.launch {
       val store = withContext(Dispatchers.IO) { TransferStore.get(applicationContext) }
       store.progress.filterNotNull().collect { progress ->
-        current?.takeIf { it.id == progress.id }?.let {
+        current?.takeIf { it.token == progress.token }?.let {
           notifications.notify(NOTIFICATION, notification(it, progress.sent))
         }
       }
@@ -95,6 +114,11 @@ class UploadService : Service() {
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     if (!scope.isActive) return START_NOT_STICKY
     lastStart = startId
+    if (intent == null && registered.value.get() == null &&
+        applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) {
+      stopSelfResult(startId)
+      return START_NOT_STICKY
+    }
     intent?.data?.lastPathSegment?.let { id ->
       scope.launch(Dispatchers.IO) { TransferStore.get(applicationContext).remove(id) }
     }
@@ -109,16 +133,13 @@ class UploadService : Service() {
             stopSelfResult(start)
             return@launch
           }
-          if (!withContext(Dispatchers.IO) { store.claim(row) }) continue
           current = row
           notifications.notify(NOTIFICATION, notification(row, 0))
-          try {
-            runTask(store, row)
-          } catch (error: Exception) {
-            if (!isActive) throw error
-            withContext(Dispatchers.IO) { store.fail(row, "Could not start the upload. Try again.") }
-          } finally {
-            current = null
+          val dispatched = store.runAttempt(row) { runTask(store, row) }
+          current = null
+          if (!dispatched && start == lastStart) {
+            stopSelfResult(start)
+            return@launch
           }
         }
       }
@@ -127,14 +148,20 @@ class UploadService : Service() {
   }
 
   private suspend fun runTask(store: TransferStore, row: Upload) {
-    val id = row.id
     val host = checkNotNull((application as ReactApplication).reactHost)
-    host.start().awaitStartup()
-    if (!withContext(Dispatchers.IO) { store.sending(id) }) return
-    val context = checkNotNull(host.currentReactContext)
+    if (host.currentReactContext == null &&
+        applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE == 0) {
+      host.start().awaitStartup()
+    }
+    val context = withTimeout(60_000) {
+      registered.first { ref -> ref.get() != null && ref.get() === host.currentReactContext }
+      checkNotNull(host.currentReactContext)
+    }
+    if (!withContext(Dispatchers.IO) { store.claim(row) }) return
+    if (context !== host.currentReactContext) return
     val tasks = HeadlessJsTaskContext.getInstance(context)
     val config = HeadlessJsTaskConfig(
-      "CarryallUpload", Arguments.createMap().apply { putString("id", id) }, 0, true
+      "CarryallUpload", Arguments.createMap().apply { putString("attempt", row.token) }, 0, true
     )
     val listener = object : HeadlessJsTaskEventListener {
       var task = -1
@@ -145,12 +172,19 @@ class UploadService : Service() {
         }
       }
     }
+    val invalidate = {
+      store.release(row)
+    }
+    host.addBeforeDestroyListener(invalidate)
     tasks.addTaskEventListener(listener)
     try {
       check(context.hasActiveReactInstance())
       listener.task = tasks.startTask(config)
-      withContext(Dispatchers.IO) { store.changes.first { !store.sending(id) } }
+      store.changes.combine(registered) { _, ref ->
+        !store.sending(row) || ref.get() !== context
+      }.first { it }
     } finally {
+      host.removeBeforeDestroyListener(invalidate)
       tasks.removeTaskEventListener(listener)
     }
   }
@@ -190,6 +224,11 @@ class UploadService : Service() {
   companion object {
     private const val CHANNEL = "transfers"
     private const val NOTIFICATION = 1
+    private val registered = MutableStateFlow(WeakReference<Context>(null))
+
+    internal fun ready(context: Context) {
+      registered.value = WeakReference(context)
+    }
 
     fun start(context: Context) {
       val intent = Intent(context, UploadService::class.java)

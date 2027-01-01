@@ -103,7 +103,7 @@ const useJobs = () => {
       if (Schema.is(Progress)(event)) {
         setJobs((rows) =>
           rows.map((row) =>
-            row.id === event.id ? { ...row, sent: event.sent } : row
+            row.attempt === event.attempt ? { ...row, sent: event.sent } : row
           )
         );
       }

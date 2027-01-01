@@ -21,7 +21,10 @@ export const origin = Schema.decodeUnknownSync(originSchema)(
   process.env.EXPO_PUBLIC_CARRYALL_URL
 );
 
-export const Progress = Schema.Struct({ id: Schema.String, sent: Schema.Int });
+export const Progress = Schema.Struct({
+  attempt: Schema.NonEmptyString,
+  sent: Schema.Int,
+});
 
 interface Events {
   onChange: () => void;
@@ -33,18 +36,19 @@ interface Transfers {
     name: E,
     listener: Events[E]
   ) => EventSubscription;
+  readonly ready: () => void;
   readonly list: () => Promise<readonly Job[]>;
   readonly importFiles: (uris: string[]) => Promise<void>;
   readonly enqueue: (id: string, options: string) => Promise<void>;
-  readonly started: (id: string, uploadId: string) => Promise<void>;
+  readonly started: (attempt: string, uploadId: string) => Promise<void>;
   readonly sendRange: (
-    id: string,
+    attempt: string,
     url: string,
     start: number,
     end: number
   ) => Promise<number>;
-  readonly complete: (id: string) => Promise<void>;
-  readonly fail: (id: string, problem: string) => Promise<void>;
+  readonly complete: (attempt: string) => Promise<void>;
+  readonly fail: (attempt: string, problem: string) => Promise<void>;
   readonly cancel: (id: string) => Promise<void>;
   readonly recover: () => Promise<void>;
 }
@@ -56,21 +60,23 @@ export const listJobs = Effect.promise(() => transfers.list()).pipe(
 );
 
 const task = Schema.decodeUnknownSync(
-  Schema.Struct({ id: Schema.NonEmptyString })
+  Schema.Struct({ attempt: Schema.NonEmptyString })
 );
 
 const layer = clientLayer(origin);
 
-const perform = Effect.fn("mobile.perform")(function* perform(job: Job) {
-  const { id } = job;
+const perform = Effect.fn("mobile.perform")(function* perform(
+  job: Job,
+  attempt: string
+) {
   yield* runTransfer({
     job,
     origin,
     started: (uploadId) =>
-      Effect.promise(() => transfers.started(id, uploadId)),
+      Effect.promise(() => transfers.started(attempt, uploadId)),
     send: ({ path, start, end }) =>
       Effect.tryPromise({
-        try: () => transfers.sendRange(id, origin + path, start, end),
+        try: () => transfers.sendRange(attempt, origin + path, start, end),
         catch: (cause) => new TransferFailed({ cause }),
       }).pipe(
         Effect.flatMap((status) =>
@@ -80,21 +86,21 @@ const perform = Effect.fn("mobile.perform")(function* perform(job: Job) {
         )
       ),
   });
-  yield* Effect.promise(() => transfers.complete(id));
+  yield* Effect.promise(() => transfers.complete(attempt));
 });
 
-const active = (id: string) =>
+const active = (attempt: string) =>
   listJobs.pipe(
     Effect.map((rows) =>
-      rows.find((row) => row.id === id && row.state === "sending")
+      rows.find((row) => row.attempt === attempt && row.state === "sending")
     )
   );
 
-const stopped = (id: string) =>
+const stopped = (attempt: string) =>
   Effect.callback<undefined, Schema.SchemaError>((resume) => {
     const check = () => {
       Effect.runFork(
-        active(id).pipe(
+        active(attempt).pipe(
           Effect.match({
             onFailure: (error) => {
               resume(Effect.fail(error));
@@ -117,33 +123,35 @@ const stopped = (id: string) =>
     });
   });
 
-const execute = Effect.fn("mobile.execute")(function* execute(id: string) {
-  const job = yield* active(id);
+const execute = Effect.fn("mobile.execute")(function* execute(attempt: string) {
+  const job = yield* active(attempt);
 
   if (job !== undefined) {
-    yield* Effect.raceFirst(perform(job), stopped(id));
+    yield* Effect.raceFirst(perform(job, attempt), stopped(attempt));
   }
 }, Effect.provide(layer));
 
 AppRegistry.registerHeadlessTask("CarryallUpload", () => (data) => {
-  const { id } = task(data);
+  const { attempt } = task(data);
 
   return Effect.runPromise(
-    execute(id).pipe(
+    execute(attempt).pipe(
       Effect.mapError(failureText),
       Effect.matchEffect({
         onSuccess: () => Effect.void,
         onFailure: (message) =>
-          Effect.promise(() => transfers.fail(id, message)),
+          Effect.promise(() => transfers.fail(attempt, message)),
       }),
       Effect.catchCause(() =>
         Effect.promise(() =>
-          transfers.fail(id, "Couldn’t finish this transfer. Try again.")
+          transfers.fail(attempt, "Couldn’t finish this transfer. Try again.")
         )
       )
     )
   );
 });
+
+transfers.ready();
 
 export const cancel = Effect.fn("mobile.cancel")(function* cancel(job: Job) {
   yield* Effect.promise(() => transfers.cancel(job.id));

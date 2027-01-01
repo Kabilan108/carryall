@@ -14,8 +14,10 @@ import okhttp3.Call
 
 internal class InsufficientSpace(cause: Throwable) : IOException("Not enough space on this device", cause)
 
-internal class Upload(val id: String, val fileName: String, val size: Long)
-internal data class Progress(val id: String, val sent: Long)
+internal class Upload(val id: String, val fileName: String, val size: Long) {
+  val token = UUID.randomUUID().toString()
+}
+internal data class Progress(val token: String, val sent: Long)
 
 internal class TransferStore(root: File) : AutoCloseable {
   private val files = File(root, "sources").apply { mkdirs() }
@@ -93,7 +95,9 @@ internal class TransferStore(root: File) : AutoCloseable {
                 put(key, if (key == "size") cursor.getDouble(index) else cursor.getString(index))
               }
             }
-            put("sent", progress.value?.takeIf { it.id == get("id") }?.sent?.toDouble() ?: 0.0)
+            val current = attempt?.takeIf { it.id == get("id") }
+            if (current != null) put("attempt", current.token)
+            put("sent", progress.value?.takeIf { it.token == current?.token }?.sent?.toDouble() ?: 0.0)
           })
         }
       }
@@ -129,6 +133,7 @@ internal class TransferStore(root: File) : AutoCloseable {
 
   @Synchronized
   fun claim(row: Upload): Boolean {
+    if (attempt != null) return false
     val changed = db.update("transfers", ContentValues().apply { put("state", "sending") },
       "id = ? AND state IN ('queued', 'sending')", arrayOf(row.id))
     if (changed > 0) {
@@ -139,27 +144,35 @@ internal class TransferStore(root: File) : AutoCloseable {
   }
 
   @Synchronized
-  fun sending(id: String): Boolean =
-    db.rawQuery("SELECT 1 FROM transfers WHERE id = ? AND state = 'sending'", arrayOf(id))
-      .use { it.moveToFirst() }
+  fun sending(row: Upload) = attempt === row
 
   @Synchronized
-  fun started(id: String, uploadId: String) {
+  fun release(row: Upload) {
+    if (sending(row)) stop(row.id)
+  }
+
+  private fun active(token: String) = checkNotNull(attempt?.takeIf { it.token == token }) {
+    "Transfer canceled"
+  }
+
+  @Synchronized
+  fun started(token: String, uploadId: String) {
+    val id = active(token).id
     require(uploadId.isNotBlank())
     check(db.update("transfers", ContentValues().apply { put("uploadId", uploadId) },
       "id = ? AND state = 'sending'", arrayOf(id)) == 1) { "Transfer canceled" }
     changes.value++
   }
 
-  fun sendRange(id: String, url: String, start: Long, end: Long): Int {
+  fun sendRange(token: String, url: String, start: Long, end: Long): Int {
     val call = synchronized(this) {
-      check(sending(id)) { "Transfer canceled" }
+      val id = active(token).id
       check(patch == null) { "An upload is already active" }
       Range.patch(File(files, id), url, start, end) { sent ->
         synchronized(this) {
-          if (patch?.first == id) progress.value = Progress(id, sent)
+          if (patch?.first == token) progress.value = Progress(token, sent)
         }
-      }.also { patch = id to it }
+      }.also { patch = token to it }
     }
     try {
       return call.execute().use { it.code }
@@ -172,17 +185,23 @@ internal class TransferStore(root: File) : AutoCloseable {
 
   @Synchronized
   fun fail(row: Upload, problem: String) {
-    if (attempt === row) fail(row.id, problem)
+    fail(row.token, problem)
   }
 
   @Synchronized
-  fun fail(id: String, problem: String) {
+  fun fail(token: String, problem: String) {
+    val id = attempt?.takeIf { it.token == token }?.id ?: return
     if (db.update("transfers", ContentValues().apply {
         put("state", "failed")
         put("problem", problem)
       }, "id = ? AND state = 'sending'", arrayOf(id)) > 0) {
       stop(id)
     }
+  }
+
+  @Synchronized
+  fun complete(token: String) {
+    attempt?.takeIf { it.token == token }?.let { remove(it.id) }
   }
 
   @Synchronized
@@ -194,12 +213,12 @@ internal class TransferStore(root: File) : AutoCloseable {
   }
 
   private fun stop(id: String) {
-    if (attempt?.id == id) attempt = null
-    if (patch?.first == id) {
+    if (attempt?.id == id) {
+      attempt = null
       patch?.second?.cancel()
       patch = null
+      progress.value = null
     }
-    if (progress.value?.id == id) progress.value = null
     changes.value++
   }
 

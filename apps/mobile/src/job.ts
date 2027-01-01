@@ -11,6 +11,7 @@ import { Refused } from "@carryall/contracts/errors";
 import { Effect, Function, Schema } from "effect";
 
 export const Job = Schema.Struct({
+  attempt: Schema.optionalKey(Schema.NonEmptyString),
   batch: Schema.NonEmptyString,
   fileName: Schema.NonEmptyString,
   id: Schema.NonEmptyString,
