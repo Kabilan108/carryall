@@ -12,13 +12,30 @@ const development = variant === "development";
 const config: ExpoConfig = {
   name: development ? "Carryall Dev" : "Carryall",
   slug: "carryall",
+  icon: "./assets/icon.png",
+  backgroundColor: "#000000",
+  userInterfaceStyle: "dark",
   version: "0.1.0",
   platforms: ["android"],
   scheme: development ? "carryall-dev" : "carryall",
   android: {
+    adaptiveIcon: {
+      foregroundImage: "./assets/camel.png",
+      monochromeImage: "./assets/camel.png",
+      backgroundColor: "#000000",
+    },
     package: development ? "dev.kabilan.carryall.dev" : "dev.kabilan.carryall",
   },
   plugins: [
+    "expo-system-ui",
+    [
+      "expo-splash-screen",
+      {
+        backgroundColor: "#000000",
+        image: "./assets/camel.png",
+        imageWidth: 168,
+      },
+    ],
     [
       "expo-dev-client",
       {

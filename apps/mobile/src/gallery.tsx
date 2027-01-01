@@ -284,10 +284,10 @@ const Footer = ({ app, onAdd }: GalleryProps): ReactNode => {
         accessibilityRole="button"
         android_ripple={{ color: "#0002" }}
         onPress={onAdd}
-        style={[styles.add, { backgroundColor: theme.amber }]}
+        style={[styles.add, { backgroundColor: theme.ink }]}
       >
-        <Plus color={theme.onAmber} size={22} />
-        <Text style={[styles.label, { color: theme.onAmber }]}>Add files</Text>
+        <Plus color={theme.page} size={22} />
+        <Text style={[styles.label, { color: theme.page }]}>Add files</Text>
       </Pressable>
     </View>
   );
@@ -476,8 +476,8 @@ const styles = StyleSheet.create({
   },
   row: { flexDirection: "row", gap, paddingBottom: 14 },
   sheet: {
-    backgroundColor: "#fff",
-    color: "#15191c",
+    backgroundColor: "#222",
+    color: "#ccc",
     fontFamily: fonts.regular,
     fontSize: 7,
     height: "100%",

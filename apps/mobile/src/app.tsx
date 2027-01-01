@@ -3,7 +3,7 @@ import { HankenGrotesk_400Regular } from "@expo-google-fonts/hanken-grotesk/400R
 import { HankenGrotesk_500Medium } from "@expo-google-fonts/hanken-grotesk/500Medium";
 import { HankenGrotesk_700Bold } from "@expo-google-fonts/hanken-grotesk/700Bold";
 import { useFonts } from "expo-font";
-import { StatusBar, useColorScheme } from "react-native";
+import { StatusBar } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
@@ -16,7 +16,6 @@ import { origin } from "./transfers.ts";
 const app = mobileApp(origin);
 
 export default function App() {
-  const dark = useColorScheme() === "dark";
   const colors = useTheme();
 
   const [ready, error] = useFonts({
@@ -27,7 +26,7 @@ export default function App() {
 
   return (
     <GestureHandlerRootView style={{ flex: 1, backgroundColor: colors.page }}>
-      <StatusBar barStyle={dark ? "light-content" : "dark-content"} />
+      <StatusBar barStyle="light-content" />
       <SafeAreaProvider>
         <RegistryProvider>
           {(ready || error !== null) && (

@@ -8,7 +8,7 @@
   <application>
     <activity
       android:name=".ShareActivity"
-      android:theme="@android:style/Theme.Material.Light.Dialog.NoActionBar"
+      android:theme="@android:style/Theme.Material.Dialog.NoActionBar"
       android:exported="true"
       android:excludeFromRecents="true"
       android:taskAffinity="">

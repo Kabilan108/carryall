@@ -332,13 +332,13 @@ const ShareSheet = ({
             accessibilityRole="button"
             style={[
               s.button,
-              { backgroundColor: c.amber, opacity: blocked || busy ? 0.5 : 1 },
+              { backgroundColor: c.ink, opacity: blocked || busy ? 0.5 : 1 },
             ]}
             disabled={blocked || busy}
             onPress={submit}
           >
-            <ArrowUp size={20} color={c.onAmber} />
-            <Text style={[s.buttonText, { color: c.onAmber }]}>
+            <ArrowUp size={20} color={c.page} />
+            <Text style={[s.buttonText, { color: c.page }]}>
               {update ? "Add a version" : label}
             </Text>
           </Pressable>
