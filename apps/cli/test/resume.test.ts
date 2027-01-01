@@ -8,7 +8,7 @@ import { Effect, FileSystem, Option } from "effect";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import type { Line } from "./support.ts";
-import { Bench, Described, hashOf, write } from "./support.ts";
+import { Bench, Described, hashOf, Put, reportedBy, write } from "./support.ts";
 
 const megabyte = 1_000_000;
 
@@ -77,7 +77,10 @@ const finishUnseen = Effect.fnUntraced(function* finishUnseen(
         Effect.mapError((cause) => new TransferFailed({ cause }))
       ),
     sha256: Effect.succeed(null),
-  }).pipe(Effect.provide(Carryall.layer(url)));
+  }).pipe(
+    Effect.map(({ item }) => item),
+    Effect.provide(Carryall.layer(url))
+  );
 }, Effect.provide(BunHttpClient.layer));
 
 layer(Bench.layer, { excludeTestServices: true })("carry put again", (it) => {
@@ -132,16 +135,94 @@ layer(Bench.layer, { excludeTestServices: true })("carry put again", (it) => {
       const { json, line: open } = yield* Bench;
       const line = yield* open;
       const bytes = Buffer.alloc(2 * megabyte, 4);
-      const args = ["put", "moved.bin", "--as", "moved"];
+      const args = ["put", "moved.bin", "--update", "moved"];
       const sha256 = yield* write("moved.bin", bytes);
       yield* killDuring(line, args, megabyte);
       yield* finishUnseen(bytes);
       yield* write("other.bin", "other contents");
-      yield* json(Described, ["put", "other.bin", "--as", "moved"]);
-      const described = yield* json(Described, args, line);
+      yield* json(Described, ["put", "other.bin", "--update", "moved"]);
+      const described = yield* json(Put, args, line);
 
       assert.strictEqual(described.sha256, sha256);
       assert.strictEqual(described.version, 3);
+      assert.strictEqual(described.outcome, "added");
+    }).pipe(Effect.scoped)
+  );
+
+  it.effect("finishes an interrupted --as", () =>
+    Effect.gen(function* test() {
+      const { json, line: open } = yield* Bench;
+      const line = yield* open;
+      const args = ["put", "begun.bin", "--as", "begun"];
+      yield* write("begun.bin", Buffer.alloc(2 * megabyte, 8));
+      yield* killDuring(line, args, megabyte);
+      const described = yield* json(Put, args, line);
+
+      assert.strictEqual(described.alias, "begun");
+      assert.strictEqual(described.outcome, "created");
+    }).pipe(Effect.scoped)
+  );
+
+  it.effect(
+    "returns the item an unseen --as made, even with more versions",
+    () =>
+      Effect.gen(function* test() {
+        const { json, line: open } = yield* Bench;
+        const line = yield* open;
+        const bytes = Buffer.alloc(2 * megabyte, 9);
+        const args = ["put", "made.bin", "--as", "made"];
+        yield* write("made.bin", bytes);
+        yield* killDuring(line, args, megabyte);
+        const { id } = yield* finishUnseen(bytes);
+        yield* write("later.bin", "later contents");
+        yield* json(Described, ["put", "later.bin", "--update", "made"]);
+        const described = yield* json(Put, args, line);
+
+        assert.strictEqual(described.id, id);
+        assert.strictEqual(described.version, 1);
+        assert.strictEqual(described.outcome, "created");
+      }).pipe(Effect.scoped)
+  );
+
+  it.effect("reports what an unseen --update did", () =>
+    Effect.gen(function* test() {
+      const { line: open, run } = yield* Bench;
+      const line = yield* open;
+      const bytes = Buffer.alloc(2 * megabyte, 10);
+      const args = ["put", "seen.bin", "--update", "seen"];
+      yield* write("seen.bin", "first");
+      yield* run(args);
+      yield* write("seen.bin", bytes);
+      yield* killDuring(line, args, megabyte);
+      yield* finishUnseen(bytes);
+      const { stdout } = yield* run(args, line);
+
+      assert.include(
+        stdout,
+        "Added a new version to seen. The previous one was added from testbox on "
+      );
+    }).pipe(Effect.scoped)
+  );
+
+  it.effect("stops before sending the rest when the name was taken", () =>
+    Effect.gen(function* test() {
+      const fs = yield* FileSystem.FileSystem;
+      const { line: open, run, state } = yield* Bench;
+      const line = yield* open;
+      const args = ["put", "late.bin", "--as", "late"];
+      yield* write("late.bin", Buffer.alloc(8 * megabyte, 11));
+      yield* killDuring(line, args, megabyte);
+      yield* write("early.bin", "early");
+      yield* run(["put", "early.bin", "--as", "late"]);
+      const { error } = yield* reportedBy(args, line);
+
+      assert.strictEqual(error.code, "AliasTaken");
+      assert.include(error.message, "early.bin");
+      assert.isBelow(line.forwarded, megabyte);
+
+      for (const name of yield* fs.readDirectory(state)) {
+        yield* fs.remove(`${state}/${name}`);
+      }
     }).pipe(Effect.scoped)
   );
 

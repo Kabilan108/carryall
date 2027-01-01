@@ -162,6 +162,9 @@ export const newItem = Target.cases.NewItem.make({});
 export const alias = (name: string) =>
   Target.cases.Alias.make({ alias: Alias.make(name) });
 
+export const newAlias = (name: string) =>
+  Target.cases.NewAlias.make({ alias: Alias.make(name) });
+
 export const createUpload = (server: TestServer, file: TestFile) =>
   server.api.uploads.create({
     payload: {
@@ -176,7 +179,7 @@ export const createUpload = (server: TestServer, file: TestFile) =>
     },
   });
 
-export const put = Effect.fnUntraced(function* put(
+export const upload = Effect.fnUntraced(function* upload(
   server: TestServer,
   file: TestFile
 ) {
@@ -188,6 +191,9 @@ export const put = Effect.fnUntraced(function* put(
     payload: { sha256: null },
   });
 });
+
+export const put = (server: TestServer, file: TestFile) =>
+  upload(server, file).pipe(Effect.map(({ item }) => item));
 
 export const openRequest = Effect.fnUntraced(function* openRequest(
   server: TestServer,

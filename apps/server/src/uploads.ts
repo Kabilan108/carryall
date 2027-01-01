@@ -31,7 +31,7 @@ import type { HttpApiClient } from "effect/http-api";
 import { SqlClient, SqlSchema } from "effect/sql";
 
 import { Blobs } from "./blobs.ts";
-import { Items, Target } from "./items.ts";
+import { Items, Target, UploadResult } from "./items.ts";
 import { Settings } from "./settings.ts";
 
 type Api = HttpApiClient.ForApi<typeof CarryallApi>;
@@ -72,6 +72,7 @@ const UploadRow = Schema.Struct({
   kept: Schema.BooleanFromBit,
   kind: ItemKind,
   mediaType: Schema.String,
+  result: Schema.NullOr(UploadResult),
   size: Schema.Int,
   target: Schema.fromJsonString(UploadTarget),
 });
@@ -195,7 +196,7 @@ const make = Effect.gen(function* make() {
       return yield* new Refused({ reason: "That isn't a file." });
     }
 
-    yield* items.resolveTarget(payload.target);
+    yield* items.checkTarget(payload.target);
     const { available, freeBytes } = yield* space;
 
     if (payload.size > available) {
@@ -226,7 +227,15 @@ const make = Effect.gen(function* make() {
   }, creating.withPermits(1));
 
   const get = Effect.fn("Uploads.get")(function* get(id: UploadId) {
-    return yield* describe(yield* find(id));
+    const { target } = yield* find(id);
+    const checked = yield* Effect.exit(items.checkTarget(target));
+    const row = yield* find(id);
+
+    if (row.itemId === null) {
+      yield* checked;
+    }
+
+    return yield* describe(row);
   });
 
   const receive = Effect.fnUntraced(
@@ -368,8 +377,8 @@ const make = Effect.gen(function* make() {
       Effect.fnUntraced(function* finishAlone() {
         const row = yield* find(id);
 
-        if (row.itemId !== null) {
-          return yield* items.get(row.itemId);
+        if (row.result !== null) {
+          return yield* items.uploaded(row.result);
         }
 
         const { offset, size } = yield* describe(row);
@@ -386,7 +395,7 @@ const make = Effect.gen(function* make() {
           return yield* new HashMismatch({ actual: sha256, expected });
         }
 
-        const item = yield* items.add({
+        const uploaded = yield* items.add({
           ...row,
           sha256,
           uploadId: id,
@@ -395,7 +404,7 @@ const make = Effect.gen(function* make() {
 
         writers.delete(id);
 
-        return item;
+        return uploaded;
       })
     );
   });
@@ -440,7 +449,10 @@ const make = Effect.gen(function* make() {
         uploadId,
         url: url.href,
       })
-      .pipe(Effect.catchTag("NotFound", Effect.die));
+      .pipe(
+        Effect.map(({ item }) => item),
+        Effect.catchTag(["AliasTaken", "NotFound"], Effect.die)
+      );
   });
 
   const removeAbandoned = Effect.gen(function* removeAbandoned() {

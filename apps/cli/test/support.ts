@@ -174,6 +174,7 @@ const makeBench = Effect.gen(function* makeBench() {
           CARRYALL_URL: options.url ?? url,
           HOME: folder,
           PATH,
+          TZ: "UTC",
           TMPDIR: folder,
           ...options.env,
         },
@@ -250,6 +251,14 @@ export const Described = Schema.Struct({
   size: Schema.Int,
   url: Schema.NullOr(Schema.String),
   version: Schema.Int,
+});
+
+export const Put = Schema.Struct({
+  ...Described.fields,
+  outcome: Schema.String,
+  previous: Schema.NullOr(
+    Schema.Struct({ createdAt: Schema.Int, from: Schema.String })
+  ),
 });
 
 export const Reported = Schema.fromJsonString(

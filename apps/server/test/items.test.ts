@@ -6,19 +6,23 @@ import {
   newestPath,
 } from "@carryall/contracts/routes";
 import { assert, describe, it } from "@effect/vitest";
-import { Effect, FileSystem } from "effect";
+import { Effect, FileSystem, Predicate, Result } from "effect";
 import { TestClock } from "effect/testing";
 
 import { Target } from "../src/items.ts";
 import {
   TestPlatform,
   alias,
+  bytes,
   createUpload,
+  newAlias,
   put,
   request,
+  sendContent,
   settled,
   startServer,
   temporaryFolder,
+  upload,
 } from "./harness.ts";
 
 describe("items", () => {
@@ -75,6 +79,121 @@ describe("items", () => {
       assert.strictEqual(latest.body, "two");
       assert.strictEqual(latest.status, 200);
       assert.strictEqual(latest.headers["cache-control"], "no-store");
+    }).pipe(Effect.provide(TestPlatform))
+  );
+
+  it.effect("say what each upload did", () =>
+    Effect.gen(function* test() {
+      const server = yield* startServer(yield* temporaryFolder);
+      const target = alias("koma");
+      const created = yield* upload(server, { contents: "one", target });
+      yield* TestClock.adjust("1 minute");
+      const unchanged = yield* upload(server, { contents: "one", target });
+      const added = yield* upload(server, { contents: "two", target });
+      const [version] = created.item.versions;
+
+      assert.strictEqual(created.outcome, "created");
+      assert.isNull(created.previous);
+      assert.strictEqual(unchanged.outcome, "unchanged");
+      assert.isNull(unchanged.previous);
+      assert.strictEqual(unchanged.version.number, 1);
+      assert.strictEqual(added.outcome, "added");
+      assert.strictEqual(added.version.number, 2);
+
+      assert.deepStrictEqual(added.previous, {
+        createdAt: version.createdAt,
+        from: version.from,
+      });
+    }).pipe(Effect.provide(TestPlatform))
+  );
+
+  it.effect("keep a new alias to themselves", () =>
+    Effect.gen(function* test() {
+      const server = yield* startServer(yield* temporaryFolder);
+      const target = newAlias("koma");
+      const late = yield* createUpload(server, { contents: "late", target });
+      yield* sendContent(server, late.id, 0, bytes("late"));
+      const first = yield* put(server, { contents: "one", target });
+      assert.strictEqual(first.alias, "koma");
+
+      const clashes = [
+        yield* createUpload(server, { contents: "one", target }).pipe(
+          Effect.flip
+        ),
+        yield* server.api.uploads
+          .get({ params: { id: late.id } })
+          .pipe(Effect.flip),
+        yield* server.api.uploads
+          .finish({ params: { id: late.id }, payload: { sha256: null } })
+          .pipe(Effect.flip),
+      ];
+
+      for (const clash of clashes) {
+        assert(Predicate.isTagged(clash, "AliasTaken"));
+        assert.strictEqual(clash.item.id, first.id);
+      }
+
+      yield* server.api.items.remove({ params: { id: first.id } });
+
+      const { item } = yield* server.api.uploads.finish({
+        params: { id: late.id },
+        payload: { sha256: null },
+      });
+
+      assert.strictEqual(item.alias, "koma");
+      assert.strictEqual(item.versions.length, 1);
+    }).pipe(Effect.provide(TestPlatform))
+  );
+
+  it.effect("give a new alias to one of several uploads at once", () =>
+    Effect.gen(function* test() {
+      const server = yield* startServer(yield* temporaryFolder);
+
+      const uploads = yield* Effect.forEach(["a", "b", "c", "d"], (contents) =>
+        createUpload(server, { contents, target: newAlias("koma") }).pipe(
+          Effect.tap(({ id }) => sendContent(server, id, 0, bytes(contents)))
+        )
+      );
+
+      const results = yield* Effect.forEach(
+        uploads,
+        ({ id }) =>
+          server.api.uploads
+            .finish({ params: { id }, payload: { sha256: null } })
+            .pipe(Effect.result),
+        { concurrency: "unbounded" }
+      );
+
+      const { items } = yield* server.api.items.list({ query: {} });
+      assert.strictEqual(results.filter(Result.isSuccess).length, 1);
+      assert.strictEqual(items?.length, 1);
+      assert.strictEqual(items?.[0]?.versions.length, 1);
+    }).pipe(Effect.provide(TestPlatform))
+  );
+
+  it.effect("say what happened when uploads to a free alias race", () =>
+    Effect.gen(function* test() {
+      const server = yield* startServer(yield* temporaryFolder);
+
+      const results = yield* Effect.forEach(
+        ["a", "b", "c", "d"],
+        (contents) => upload(server, { contents, target: alias("koma") }),
+        { concurrency: "unbounded" }
+      );
+
+      const byNumber = results.toSorted(
+        (left, right) => left.version.number - right.version.number
+      );
+
+      assert.deepStrictEqual(
+        byNumber.map(({ outcome, version }) => [version.number, outcome]),
+        [
+          [1, "created"],
+          [2, "added"],
+          [3, "added"],
+          [4, "added"],
+        ]
+      );
     }).pipe(Effect.provide(TestPlatform))
   );
 

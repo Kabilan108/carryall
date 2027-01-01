@@ -59,6 +59,11 @@ const addFolders = Effect.gen(function* addFolders() {
   yield* sql`ALTER TABLE uploads ADD COLUMN folder INTEGER NOT NULL DEFAULT 0`;
 });
 
+const addUploadResults = Effect.gen(function* addUploadResults() {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE uploads ADD COLUMN result TEXT`;
+});
+
 const client = Layer.unwrap(
   Effect.gen(function* openDatabase() {
     const { data } = yield* Settings;
@@ -80,5 +85,6 @@ export const Database = SqliteMigrator.layer({
     "0002_create_processing_tables": createProcessingTables,
     "0003_add_step_claims": addStepClaims,
     "0004_add_folders": addFolders,
+    "0005_add_upload_results": addUploadResults,
   }),
 }).pipe(Layer.provideMerge(client));

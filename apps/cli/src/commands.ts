@@ -27,7 +27,7 @@ const putCommand = Command.make(
   {
     as: Flag.String("as").pipe(
       Flag.withDescription(
-        "Alias shared by all devices. If taken, adds a version to it."
+        "Give a new item this alias. Fails if any device already uses it."
       ),
       Flag.withSchema(Alias),
       Flag.optional
@@ -46,6 +46,13 @@ const putCommand = Command.make(
     source: Argument.String("source").pipe(
       Argument.withDescription("File, folder, HTTP(S) URL or - for stdin"),
       Argument.withSchema(Schema.NonEmptyString)
+    ),
+    update: Flag.String("update").pipe(
+      Flag.withDescription(
+        "Add a version to this alias, ID or Carryall link. Creates a free alias."
+      ),
+      Flag.withSchema(Schema.NonEmptyString),
+      Flag.optional
     ),
   },
   put

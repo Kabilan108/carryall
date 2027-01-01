@@ -15,6 +15,7 @@ import {
   eventually,
   filesIn,
   inDatabase,
+  newAlias,
   newItem,
   openRequest,
   put,
@@ -58,7 +59,7 @@ describe("uploads", () => {
 
       yield* sendContent(server, id, offset, bytes(contents.slice(offset)));
 
-      const item = yield* server.api.uploads.finish({
+      const { item } = yield* server.api.uploads.finish({
         params: { id },
         payload: { sha256: sha256(contents) },
       });
@@ -99,7 +100,7 @@ describe("uploads", () => {
       assert.isAtLeast(offset, 4);
       yield* sendContent(second, id, offset, bytes(contents.slice(offset)));
 
-      const item = yield* second.api.uploads.finish({
+      const { item } = yield* second.api.uploads.finish({
         params: { id },
         payload: { sha256: sha256(contents) },
       });
@@ -259,12 +260,63 @@ describe("uploads", () => {
         concurrency: 2,
       });
 
-      assert.strictEqual(second.id, first.id);
-      assert.strictEqual((yield* finish).id, first.id);
+      assert.deepStrictEqual(second, first);
+      assert.deepStrictEqual(yield* finish, first);
 
       const { items } = yield* server.api.items.list({ query: {} });
       assert.strictEqual(items?.length, 1);
       assert.strictEqual(items?.[0]?.versions.length, 1);
+    }).pipe(Effect.provide(TestPlatform))
+  );
+
+  it.effect("answer the same after later changes to the item", () =>
+    Effect.gen(function* test() {
+      const server = yield* startServer(yield* temporaryFolder);
+      const target = newAlias("koma");
+      const { id } = yield* createUpload(server, { contents: "one", target });
+      yield* sendContent(server, id, 0, bytes("one"));
+
+      const finish = server.api.uploads.finish({
+        params: { id },
+        payload: { sha256: null },
+      });
+
+      const first = yield* finish;
+      yield* put(server, { contents: "two", target: alias("koma") });
+      const again = yield* finish;
+      const { offset } = yield* server.api.uploads.get({ params: { id } });
+
+      assert.strictEqual(again.item.id, first.item.id);
+      assert.strictEqual(again.item.versions.length, 2);
+      assert.strictEqual(again.version.number, 1);
+      assert.strictEqual(again.outcome, "created");
+      assert.strictEqual(offset, 3);
+    }).pipe(Effect.provide(TestPlatform))
+  );
+
+  it.effect("never clash with themselves while they finish", () =>
+    Effect.gen(function* test() {
+      const server = yield* startServer(yield* temporaryFolder);
+
+      for (const name of ["one", "two", "three", "four", "five", "six"]) {
+        const { id } = yield* createUpload(server, {
+          contents: "",
+          target: newAlias(name),
+        });
+
+        const checks = Array.from({ length: 20 }, () =>
+          server.api.uploads.get({ params: { id } })
+        );
+
+        const finish = server.api.uploads.finish({
+          params: { id },
+          payload: { sha256: null },
+        });
+
+        yield* Effect.all([finish, ...checks, finish], {
+          concurrency: "unbounded",
+        });
+      }
     }).pipe(Effect.provide(TestPlatform))
   );
 
@@ -366,7 +418,7 @@ describe("uploads", () => {
         const { offset } = yield* second.api.uploads.get({ params: { id } });
         assert.strictEqual(offset, contents.length);
 
-        const item = yield* second.api.uploads.finish({
+        const { item } = yield* second.api.uploads.finish({
           params: { id },
           payload: { sha256: sha256(contents) },
         });
@@ -394,7 +446,7 @@ describe("uploads", () => {
       yield* sendContent(first, id, 0, bytes("abc"));
       yield* fs.link(`${folder}/uploads/${id}`, `${folder}/left`);
 
-      const item = yield* first.api.uploads.finish({
+      const { item } = yield* first.api.uploads.finish({
         params: { id },
         payload: { sha256: null },
       });
@@ -410,8 +462,8 @@ describe("uploads", () => {
         payload: { sha256: null },
       });
 
-      assert.strictEqual(again.id, item.id);
-      assert.strictEqual(again.versions.length, 1);
+      assert.strictEqual(again.item.id, item.id);
+      assert.strictEqual(again.item.versions.length, 1);
       const path = filePath(item.versions[0].sha256, "note.txt");
       assert.strictEqual((yield* request(second, "GET", path)).body, "abc");
     }).pipe(Effect.provide(TestPlatform))
@@ -466,7 +518,7 @@ describe("uploads", () => {
         payload: { sha256: null },
       });
 
-      const item = yield* finish;
+      const { item } = yield* finish;
 
       yield* afterHours(
         server.api.uploads
@@ -476,8 +528,8 @@ describe("uploads", () => {
       );
 
       const again = yield* finish;
-      assert.strictEqual(again.id, item.id);
-      assert.strictEqual(again.versions.length, 1);
+      assert.strictEqual(again.item.id, item.id);
+      assert.strictEqual(again.item.versions.length, 1);
     }).pipe(Effect.provide(TestPlatform))
   );
 
@@ -519,12 +571,14 @@ describe("uploads", () => {
         assert.strictEqual(failure._tag, "Refused", fileName);
       }
 
-      const reserved = yield* createUpload(server, {
-        contents: "a",
-        target: alias("api"),
-      }).pipe(Effect.flip);
+      for (const target of [alias("api"), newAlias("api")]) {
+        const reserved = yield* createUpload(server, {
+          contents: "a",
+          target,
+        }).pipe(Effect.flip);
 
-      assert.strictEqual(reserved._tag, "Refused");
+        assert.strictEqual(reserved._tag, "Refused");
+      }
 
       const missing = yield* createUpload(server, {
         contents: "a",

@@ -87,6 +87,7 @@ export const UploadTarget = Schema.Union([
   Schema.TaggedStruct("NewItem", {}),
   Schema.TaggedStruct("Item", { id: ItemId }),
   Schema.TaggedStruct("Alias", { alias: Alias }),
+  Schema.TaggedStruct("NewAlias", { alias: Alias }),
 ]);
 
 export type UploadTarget = typeof UploadTarget.Type;
@@ -95,6 +96,15 @@ export class Upload extends Schema.Class<Upload>("Upload")({
   id: UploadId,
   size: Schema.Int,
   offset: Schema.Int,
+}) {}
+
+export class Uploaded extends Schema.Class<Uploaded>("Uploaded")({
+  item: Item,
+  version: Version,
+  outcome: Schema.Literals(["created", "added", "unchanged"]),
+  previous: Schema.NullOr(
+    Schema.Struct({ from: Schema.String, createdAt: EpochMillis })
+  ),
 }) {}
 
 export class Status extends Schema.Class<Status>("Status")({

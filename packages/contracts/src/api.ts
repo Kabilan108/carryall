@@ -11,6 +11,7 @@ import {
   Sha256,
   Status,
   Upload,
+  Uploaded,
   UploadId,
   UploadTarget,
 } from "./domain.ts";
@@ -83,18 +84,18 @@ export class UploadsGroup extends HttpApiGroup.make("uploads")
         kept: Schema.Boolean,
       }),
       success: Upload,
-      error: [NotFound, Refused, DriveFull],
+      error: [NotFound, Refused, AliasTaken, DriveFull],
     }),
     HttpApiEndpoint.get("get", "/uploads/:id", {
       params: { id: UploadId },
       success: Upload,
-      error: [NotFound, Refused],
+      error: [NotFound, Refused, AliasTaken],
     }),
     HttpApiEndpoint.post("finish", "/uploads/:id/finish", {
       params: { id: UploadId },
       payload: Schema.Struct({ sha256: Schema.NullOr(Sha256) }),
-      success: Item,
-      error: [NotFound, Refused, UploadIncomplete, HashMismatch],
+      success: Uploaded,
+      error: [NotFound, Refused, AliasTaken, UploadIncomplete, HashMismatch],
     }),
     HttpApiEndpoint.delete("cancel", "/uploads/:id", {
       params: { id: UploadId },

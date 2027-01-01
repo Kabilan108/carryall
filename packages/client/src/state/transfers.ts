@@ -103,7 +103,7 @@ export const createTransfers = (
 
     patch(() => ({ sending: true }));
 
-    const item = yield* upload({
+    const uploaded = yield* upload({
       onProgress: (sent) => {
         const at = clock.currentTimeMillisUnsafe();
         patch(({ samples }) => ({ samples: addSample(samples, { at, sent }) }));
@@ -136,7 +136,7 @@ export const createTransfers = (
       })
     );
 
-    if (item !== null) {
+    if (uploaded !== null) {
       yield* items.sync;
       registry.update(transfers, (all) =>
         all.filter((each) => each.key !== key)
