@@ -1,6 +1,6 @@
 # Phone app notes
 
-The plan for Android. [Server behavior](behavior.md) covers the upload protocol, versions, search and expiry.
+The plan for Android. [Server behavior](behavior.md) covers the upload protocol, versions, search and expiry. [Android development](android-dev.md) explains how to start a checkout and connect an emulator.
 
 ## Sharing into Carryall
 
@@ -19,7 +19,7 @@ Build this first. From Android's share menu, send a link, text or a batch of fil
 - Show a larger image preview in the drawer. Play recordings and videos there too.
 - Drag a handle along the right edge to scroll by day. Show the day under the thumb as it moves.
 - Filter by machine and by who added the file. Use the server's `deviceKinds` to choose machine icons.
-- Preview text, PDFs and the contents of folders and archives. Save folders as their archives.
+- Preview text, PDFs and the contents of folders and archives. Format CSV and Markdown as on the page. Save folders as their archives.
 - Copy a link, share a file through Android, save it locally or open it in another app. Verify the download against the version's SHA-256 before handing it off.
 
 ## Installing and updating

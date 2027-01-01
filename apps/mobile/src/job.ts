@@ -65,7 +65,9 @@ export const runTransfer = Effect.fn("mobile.runTransfer")(
         Schema.String.check(Schema.isPattern(/^https?:\/\/\S+$/iu))
       )(job.url);
 
-      return yield* items.addLink({ payload: { url, addedBy: "you", kept } });
+      return yield* items.addLink({
+        payload: { url, addedBy: "you", kept, requestId: job.id },
+      });
     }
 
     const hash = yield* Schema.decodeEffect(Sha256)(job.sha256);

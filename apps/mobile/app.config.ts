@@ -19,7 +19,15 @@ const config: ExpoConfig = {
     package: development ? "dev.kabilan.carryall.dev" : "dev.kabilan.carryall",
   },
   plugins: [
-    ["expo-dev-client", { addGeneratedScheme: false }],
+    [
+      "expo-dev-client",
+      {
+        addGeneratedScheme: false,
+        toolsButton: false,
+        skipOnboarding: true,
+        showMenuAtLaunch: false,
+      },
+    ],
     [
       "expo-build-properties",
       { android: { usesCleartextTraffic: development } },

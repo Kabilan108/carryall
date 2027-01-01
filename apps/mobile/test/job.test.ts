@@ -80,6 +80,42 @@ const share = (origin: string) =>
   });
 
 it.effect(
+  "replays a link share by job ID while keeping independent shares separate",
+  () =>
+    Effect.gen(function* test() {
+      const server = yield* startServer(yield* temporaryFolder);
+      const url = "https://example.org/post";
+
+      const send = (id: string) =>
+        runTransfer({
+          job: {
+            ...share(server.url),
+            id,
+            kind: "link",
+            url,
+            size: bytes(url).length,
+            sha256: sha256(url),
+          },
+          origin: server.url,
+          started: () => Effect.die("unexpected reservation"),
+          send: () => Effect.die("unexpected send"),
+        }).pipe(Effect.provide(clientLayer(server.url)));
+
+      const job = "b0724202-1443-459b-a132-ad91a7b008af";
+      const first = yield* send(job);
+      const replay = yield* send(job);
+      const second = yield* send("fcda7233-b1b4-4b6c-a0ff-4b2b809e97a5");
+      assert.strictEqual(replay.id, first.id);
+      assert.strictEqual(replay.url, url);
+      assert.notStrictEqual(second.id, first.id);
+      assert.lengthOf(
+        (yield* server.api.items.list({ query: {} })).items ?? [],
+        2
+      );
+    }).pipe(Effect.provide(TestPlatform))
+);
+
+it.effect(
   "resumes the saved upload at the server offset and replays a lost finish reply without duplicates",
   () =>
     Effect.gen(function* test() {
