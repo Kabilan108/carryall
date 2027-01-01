@@ -57,7 +57,7 @@ const Versions = ({ app, entry: { item, version } }: DetailsProps) => {
               <Text style={[styles.label, { color: c.ink }]}>
                 Version {each.number}
               </Text>
-              {selected && <Check size={16} color={c.amber} />}
+              {selected && <Check size={16} color={c.ink} />}
             </View>
             <Text style={[styles.note, { color: c.dim }]}>
               {timeAgo(app.place, each.createdAt, now)}
@@ -145,8 +145,8 @@ export const Details = ({ app, entry }: DetailsProps) => {
             keep({ id: item.id, kept });
           }}
           value={item.kept}
-          trackColor={{ true: c.amber, false: c.dim }}
-          thumbColor={item.kept ? c.onAmber : c.ink}
+          trackColor={{ true: c.dim, false: c.line }}
+          thumbColor={c.ink}
           style={styles.switch}
         />
       </View>

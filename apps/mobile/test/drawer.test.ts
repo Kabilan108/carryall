@@ -41,6 +41,8 @@ it.effect("only hands web addresses on link items to Android", () =>
     const local = "http://sietch:8080/demo";
     assert.strictEqual(linkAddress(new Item({ ...fields, url: local })), local);
     assert.isNull(linkAddress(new Item({ ...fields, kind: "file" })));
+    const ipv6 = "http://[::1]:8000/share";
+    assert.strictEqual(linkAddress(new Item({ ...fields, url: ipv6 })), ipv6);
 
     for (const unsafe of [
       null,
@@ -49,6 +51,13 @@ it.effect("only hands web addresses on link items to Android", () =>
       "https://",
       "https:///demo",
       "http://a b",
+      "https://example.org/\u0000",
+      "https://one.example\\@two.example",
+      "https://:80",
+      "https://user:pass@",
+      "https://[::1",
+      "https://example.org:99999",
+      "http://sietch:0/demo",
     ]) {
       assert.isNull(linkAddress(new Item({ ...fields, url: unsafe })));
     }

@@ -1,6 +1,7 @@
 import { nameOf, webAddress } from "@carryall/client/view/files";
 import type { Entry } from "@carryall/client/view/listing";
 import type { Item } from "@carryall/contracts/domain";
+import { Option, Schema } from "effect";
 
 export const afterPull = (
   expanded: boolean,
@@ -23,9 +24,19 @@ export const afterPull = (
 export const linkAddress = (item: Item): string | null => {
   const url = webAddress(item);
 
-  return item.kind === "link" &&
-    url !== null &&
-    /^https?:\/\/[^/?#\s]+\S*$/iu.test(url)
+  if (
+    url === null ||
+    !/^https?:\/\/[^/?#]/iu.test(url) ||
+    /[\s\\\p{Cc}]/u.test(url)
+  ) {
+    return null;
+  }
+
+  const parsed = Schema.decodeOption(Schema.URLFromString)(url);
+
+  return Option.isSome(parsed) &&
+    parsed.value.hostname !== "" &&
+    parsed.value.port !== "0"
     ? url
     : null;
 };
