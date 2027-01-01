@@ -58,6 +58,20 @@ const batchBytes = 4 * 1024 * 1024;
 
 const longestFileName = 255;
 
+const linkIdFromRequest = (requestId: string | undefined) => {
+  if (requestId === undefined) {
+    return null;
+  }
+
+  const uuid = requestId.toLowerCase();
+  const versionDigit = 14;
+  const linkVersion = "8";
+
+  return ItemId.make(
+    `${uuid.slice(0, versionDigit)}${linkVersion}${uuid.slice(versionDigit + 1)}`
+  );
+};
+
 const unsafeInFileName = /[/\p{Cc}\p{Cs}]/u;
 
 const mediaTypePattern = /^[\w.+-]+\/[\w.+-]+$/u;
@@ -397,6 +411,7 @@ const make = Effect.gen(function* make() {
 
         const uploaded = yield* items.add({
           ...row,
+          linkId: null,
           sha256,
           uploadId: id,
           url: null,
@@ -428,9 +443,10 @@ const make = Effect.gen(function* make() {
     const contents = new TextEncoder().encode(url.href);
     const uploadId = UploadId.make(yield* random.uuidV4());
 
+    yield* Effect.addFinalizer(() => blobs.removeUpload(uploadId));
     yield* fs
       .writeFile(blobs.uploadPath(uploadId), contents)
-      .pipe(Effect.orDie);
+      .pipe(Effect.orDie, Effect.uninterruptible);
 
     return yield* items
       .add({
@@ -442,6 +458,7 @@ const make = Effect.gen(function* make() {
         folder: false,
         kept: payload.kept,
         kind: "link",
+        linkId: linkIdFromRequest(payload.requestId),
         mediaType: "text/plain",
         sha256: yield* blobs.seal(uploadId),
         size: contents.length,
@@ -453,7 +470,7 @@ const make = Effect.gen(function* make() {
         Effect.map(({ item }) => item),
         Effect.catchTag(["AliasTaken", "NotFound"], Effect.die)
       );
-  });
+  }, Effect.scoped);
 
   const removeAbandoned = Effect.gen(function* removeAbandoned() {
     const now = yield* Clock.currentTimeMillis;

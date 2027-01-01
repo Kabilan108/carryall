@@ -30,6 +30,7 @@ Bodies are streamed. Nothing holds a whole file in memory.
 - `kept: true` on an upload keeps the item. `kept: false` never un-keeps an existing item.
 - Aliases in `reservedAliases` are refused.
 - Links are items of kind `link`, with the URL in `url` and as the contents. Only `http` and `https`.
+- `addLink` accepts an optional UUID v4 `requestId`. While the item exists, repeating that ID with the same normalized URL returns the current item unchanged. A different URL gets `Refused`. A new ID or no ID creates a separate item.
 - The item list is newest first by `updatedAt`. `revision` goes up on every visible change, including finished background work. `list?since=<current revision>` returns `items: null`.
 
 ## Cleanup

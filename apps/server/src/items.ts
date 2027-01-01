@@ -33,6 +33,7 @@ export const lifetime = Duration.days(14);
 
 export interface Addition {
   readonly uploadId: UploadId;
+  readonly linkId: ItemId | null;
   readonly target: UploadTarget;
   readonly kind: ItemKind;
   readonly folder: boolean;
@@ -270,7 +271,10 @@ const make = Effect.gen(function* make() {
     addition: Addition
   ) {
     const now = yield* Clock.currentTimeMillis;
-    const id = existing?.id ?? ItemId.make(yield* random.uuidV4());
+
+    const id =
+      existing?.id ?? addition.linkId ?? ItemId.make(yield* random.uuidV4());
+
     const kept = existing?.kept === true || addition.kept;
 
     if (existing === null) {
@@ -309,6 +313,27 @@ const make = Effect.gen(function* make() {
 
   const add = Effect.fn("Items.add")(
     function* add(addition: Addition) {
+      if (addition.linkId !== null) {
+        const item = yield* get(addition.linkId).pipe(
+          Effect.orElseSucceed(() => null)
+        );
+
+        if (item !== null) {
+          if (item.kind !== "link" || item.url !== addition.url) {
+            return yield* new Refused({
+              reason: "That request ID was used for a different link.",
+            });
+          }
+
+          return new Uploaded({
+            item,
+            outcome: "unchanged",
+            previous: null,
+            version: item.versions[0],
+          });
+        }
+      }
+
       const existing = yield* resolveTarget(addition.target);
       yield* blobs.place(addition.uploadId, addition.sha256);
 
@@ -346,17 +371,21 @@ const make = Effect.gen(function* make() {
           yield* bumpRevision;
         }
 
-        const now = yield* Clock.currentTimeMillis;
-        yield* sql`UPDATE uploads SET ${sql.update({
-          itemId: recorded.itemId,
-          result: yield* encodeResult(recorded),
-          touchedAt: now,
-        })} WHERE id = ${addition.uploadId}`;
+        if (addition.kind !== "link") {
+          const now = yield* Clock.currentTimeMillis;
+          yield* sql`UPDATE uploads SET ${sql.update({
+            itemId: recorded.itemId,
+            result: yield* encodeResult(recorded),
+            touchedAt: now,
+          })} WHERE id = ${addition.uploadId}`;
+        }
 
         return recorded;
       }).pipe(sql.withTransaction, Effect.orDie);
 
-      yield* blobs.removeUpload(addition.uploadId);
+      if (addition.kind !== "link") {
+        yield* blobs.removeUpload(addition.uploadId);
+      }
 
       return yield* uploaded(result);
     },
