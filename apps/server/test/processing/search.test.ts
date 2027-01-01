@@ -1,8 +1,10 @@
 import type { Box } from "@carryall/contracts/domain";
+import { ItemId } from "@carryall/contracts/domain";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, Layer } from "effect";
 import { SqlClient } from "effect/sql";
 
+import { Blobs } from "../../src/blobs.ts";
 import { Search } from "../../src/processing/search.ts";
 import { TestPlatform, temporaryFolder } from "../harness.ts";
 import { pdf, screenshot, sidewaysPhoto } from "./fixtures.ts";
@@ -102,7 +104,8 @@ describe("search", { timeout: 60_000 }, () => {
 
   it.effect("never shows another file's text when an id is used again", () =>
     Effect.gen(function* test() {
-      const { add, settled, sql } = yield* start(yield* temporaryFolder);
+      const { add, blobs, settled, sql } = yield* start(yield* temporaryFolder);
+
       yield* settled(yield* add("relay original", "one.txt"));
 
       const swap = Effect.gen(function* swap() {
@@ -123,7 +126,10 @@ describe("search", { timeout: 60_000 }, () => {
       const { find } = yield* Search.pipe(
         Effect.provide(
           Search.layer.pipe(
-            Layer.provide(Layer.succeed(SqlClient.SqlClient, slowSql))
+            Layer.provide([
+              Layer.succeed(Blobs, blobs),
+              Layer.succeed(SqlClient.SqlClient, slowSql),
+            ])
           )
         )
       );
@@ -220,6 +226,77 @@ describe("search", { timeout: 60_000 }, () => {
       for (const query of ["ЗАМ", "naive", "café", "cafe"]) {
         assert.strictEqual((yield* find(query)).length, 1, query);
       }
+    }).pipe(Effect.provide(TestPlatform))
+  );
+
+  it.effect("returns a text file around the place it matched", () =>
+    Effect.gen(function* test() {
+      const { add, foundText, settled } = yield* start(yield* temporaryFolder);
+      const far = `${"filler ".repeat(40_000)}relay\n  timeout ${"tail ".repeat(40_000)}`;
+
+      const files = [
+        [`pretimeout ${"x".repeat(100)} timeout`, "timeout"],
+        ["\u001B[31mERROR\u001B[0m relay", "error"],
+        [new Uint8Array(Buffer.from("un caf\u00E9", "latin1")), "cafe"],
+        [
+          new Uint8Array(Buffer.from("\uFEFFзаметка naïve", "utf16le")),
+          "naive",
+        ],
+        [`x${" ".repeat(300_000)}y`, "x y"],
+        [far, "relay timeout"],
+        ["a 🆐 b", "d"],
+        ["𝐀 10 m² is ½ ﬁle cafe\u0301s", "m2"],
+        ["𝐀 10 m² is ½ ﬁle cafe\u0301s", "f"],
+        ["𝐀 10 m² is ½ ﬁle cafe\u0301s", "cafe"],
+      ] as const;
+
+      const found = [];
+
+      for (const [index, [contents, query]] of files.entries()) {
+        yield* settled(yield* add(contents));
+        const number = index + 1;
+        const id = ItemId.make(`item-${number}`);
+        found.push(yield* foundText(id, number, query));
+      }
+
+      assert.deepStrictEqual(
+        found.slice(0, 4).map(({ after, before, hit }) => [before, hit, after]),
+        [
+          [`pretimeout ${"x".repeat(100)} `, "timeout", ""],
+          ["", "ERROR", " relay"],
+          ["un ", "café", ""],
+          ["заметка ", "naïve", ""],
+        ]
+      );
+
+      const [spaces, around, ...signs] = found.slice(4);
+
+      assert.deepStrictEqual(
+        signs.map(({ after, before, hit }) => [before, hit, after]),
+        [
+          ["a ", "🆐", " b"],
+          ["𝐀 10 ", "m²", " is ½ ﬁle cafe\u0301s"],
+          ["𝐀 10 m² is ½ ", "ﬁ", "le cafe\u0301s"],
+          ["𝐀 10 m² is ½ ﬁle ", "cafe\u0301", "s"],
+        ]
+      );
+
+      assert.isOk(spaces);
+      assert.isOk(around);
+      assert.strictEqual(spaces.hit.length, 1000);
+      assert.isTrue(spaces.partial);
+      assert.strictEqual(around.hit, "relay\n  timeout");
+      assert.isTrue(around.before.endsWith("filler "));
+      assert.strictEqual(around.before.length, 100_000);
+      assert.strictEqual(around.after.length, 100_000);
+
+      const missing = yield* foundText(
+        ItemId.make("item-1"),
+        1,
+        "elsewhere"
+      ).pipe(Effect.flip);
+
+      assert.strictEqual(missing._tag, "NotFound");
     }).pipe(Effect.provide(TestPlatform))
   );
 

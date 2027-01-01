@@ -1,57 +1,44 @@
-import type { Chosen } from "@carryall/client/state/app";
 import { closeCrop, wideCrop } from "@carryall/client/view/crop";
 import { plural } from "@carryall/client/view/days";
-import { versionDate } from "@carryall/client/view/expiry";
-import {
-  downloadLabel,
-  nameOf,
-  newestFirst,
-  previewOf,
-  shorten,
-  typeOf,
-  versionAndSize,
-} from "@carryall/client/view/files";
+import { nameOf, shorten } from "@carryall/client/view/files";
 import type { Entry, Target } from "@carryall/client/view/listing";
-import { entryOf, isTarget, targetOf } from "@carryall/client/view/listing";
+import { entryAt, isTarget, targetOf } from "@carryall/client/view/listing";
 import { markWords, whereLabel } from "@carryall/client/view/search";
 import type { ItemId } from "@carryall/contracts/domain";
 import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
-import { ArrowLeft, Plus, X } from "lucide-react";
+import { ArrowLeft, Plus } from "lucide-react";
 import type { ReactNode } from "react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffectEvent, useRef } from "react";
 
 import { Uploads, useFilePicker } from "./adding.tsx";
 import {
   iconButton,
   Marked,
-  Modal,
   primary,
   quiet,
   SearchField,
   SenderName,
 } from "./controls.tsx";
-import { MachineTabs } from "./desktop.tsx";
-import {
-  DeleteButton,
-  DownloadButton,
-  KeepSwitch,
-  Links,
-  useTimeAgo,
-} from "./details.tsx";
+import { useTimeAgo } from "./details.tsx";
+import { Drawer } from "./drawer.tsx";
+import { FastScroll } from "./fast-scroll.tsx";
+import { DeviceName, MachineTabs, SenderToggles } from "./filters.tsx";
 import { useApp } from "./hooks.ts";
 import { Excerpt, Placeholder, Trouble, Waiting } from "./list.tsx";
 import { MatchPicture, Picture } from "./picture.tsx";
-import { go, goBack, useRoute, viewEntry } from "./route.ts";
-
-const pullToOpen = 50;
+import type { Route } from "./route.ts";
+import { go, goBack, viewEntry } from "./route.ts";
 
 const Chips = (): ReactNode => (
-  <div
-    aria-label="From"
-    className="scroll-hidden -mx-4 flex gap-1.5 overflow-x-auto px-4 pt-1 pb-2"
-    role="group"
-  >
-    <MachineTabs className="bg-panel aria-pressed:bg-ink aria-pressed:text-page h-11 rounded-[7px] px-[13px]" />
+  <div className="flex items-center gap-2 pt-1 pb-2">
+    <div
+      aria-label="From"
+      className="scroll-hidden -ml-4 flex min-w-0 flex-1 gap-1.5 overflow-x-auto pl-4"
+      role="group"
+    >
+      <MachineTabs phone />
+    </div>
+    <SenderToggles phone />
   </div>
 );
 
@@ -65,7 +52,7 @@ const Tile = ({
   readonly picked: boolean;
 }): ReactNode => (
   <button
-    aria-label={item.name}
+    aria-label={nameOf(item, version)}
     aria-pressed={picked}
     className="group grid min-w-0 content-start text-left"
     onClick={() => {
@@ -79,10 +66,10 @@ const Tile = ({
       version={version}
     />
     <span className="text-note overflow-hidden font-medium whitespace-nowrap">
-      {shorten(item.name, 16)}
+      {shorten(nameOf(item, version), 16)}
     </span>
     <small className="text-dim truncate text-[13px]/[21px]">
-      {version.from}
+      <DeviceName name={version.from} />
     </small>
   </button>
 );
@@ -119,7 +106,7 @@ const Home = ({ onAdd }: { readonly onAdd: () => void }): ReactNode => {
       <Uploads phone />
       {groups.length === 0 && <Placeholder onAdd={onAdd} phone />}
       {groups.map(({ day, entries, name }) => (
-        <section key={day}>
+        <section data-day={day} key={day}>
           <h2 className="bg-page sticky top-0 z-2 py-[9px] font-semibold">
             {name}
           </h2>
@@ -129,7 +116,10 @@ const Home = ({ onAdd }: { readonly onAdd: () => void }): ReactNode => {
                 entry={entry}
                 key={entry.item.id}
                 onPick={(id) => {
-                  select({ id, version: null });
+                  select({
+                    id: id === selected?.item.id ? null : id,
+                    version: null,
+                  });
                 }}
                 picked={entry.item.id === selected?.item.id}
               />
@@ -138,94 +128,6 @@ const Home = ({ onAdd }: { readonly onAdd: () => void }): ReactNode => {
         </section>
       ))}
     </>
-  );
-};
-
-const BottomPanel = ({
-  chosen: { item, version },
-}: {
-  readonly chosen: Chosen;
-}): ReactNode => {
-  const [pull, setPull] = useState<number | null>(null);
-  const from = useRef(0);
-  const dragged = useRef(false);
-
-  const open = () => {
-    go({ id: item.id });
-  };
-
-  return (
-    <div
-      className="bg-panel touch-none rounded-t-[18px] border-t border-[#3b3f44] px-4"
-      onClickCapture={(event) => {
-        if (dragged.current) {
-          event.preventDefault();
-          event.stopPropagation();
-        }
-      }}
-      onPointerCancel={() => {
-        setPull(null);
-      }}
-      onPointerDown={({ clientY, pointerId, target }) => {
-        if (target instanceof Element) {
-          target.setPointerCapture(pointerId);
-        }
-
-        from.current = clientY;
-        dragged.current = false;
-        setPull(0);
-      }}
-      onPointerMove={({ clientY }) => {
-        if (pull === null) {
-          return;
-        }
-
-        const distance = from.current - clientY;
-        dragged.current ||= Math.abs(distance) > 6;
-
-        setPull(Math.min(Math.max(0, distance), 420));
-      }}
-      onPointerUp={() => {
-        setPull(null);
-
-        if ((pull ?? 0) > pullToOpen) {
-          open();
-        }
-      }}
-      role="presentation"
-      style={{ paddingBottom: 12 + (pull ?? 0) }}
-    >
-      <button
-        aria-label={`Open ${nameOf(item, version)}`}
-        className="relative grid h-6 w-full place-items-center after:absolute after:-top-2.5 after:h-11 after:w-32"
-        onClick={open}
-        type="button"
-      >
-        <span className="h-1 w-9 rounded-full bg-[#666b72]" />
-      </button>
-      <div className="flex items-center gap-3">
-        <button
-          className="flex h-[52px] min-w-0 flex-1 items-center gap-3 text-left"
-          onClick={open}
-          type="button"
-        >
-          <Picture className="h-11 w-15" item={item} version={version} />
-          <span className="grid min-w-0">
-            <span className="truncate font-semibold">
-              {shorten(nameOf(item, version), 24)}
-            </span>
-            <small className="text-dim text-note truncate">
-              {versionAndSize(item, version)}
-            </small>
-          </span>
-        </button>
-        <DownloadButton
-          className="h-12 px-[18px] [&>svg]:hidden"
-          item={item}
-          version={version}
-        />
-      </div>
-    </div>
   );
 };
 
@@ -264,7 +166,7 @@ const PhoneResult = ({
       )}
       <span className="text-dim mt-0.5 flex gap-3.5 text-sm">
         <span>{ago(version.createdAt)}</span>
-        <span>{version.from}</span>
+        <DeviceName name={version.from} />
         <SenderName addedBy={version.addedBy} />
       </span>
     </button>
@@ -318,7 +220,7 @@ export const SearchScreen = ({
               onOpen={() => {
                 go(
                   entry.match === null
-                    ? { id: entry.item.id }
+                    ? { id: entry.item.id, screen: "search" }
                     : { screen: "match", target: targetOf(entry) }
                 );
               }}
@@ -426,7 +328,7 @@ const MatchScreen = ({
         <button
           className={`${primary} my-3.5 h-13 w-full text-base`}
           onClick={() => {
-            go({ id: item.id });
+            go({ id: item.id, screen: "match", target });
           }}
           type="button"
         >
@@ -437,198 +339,22 @@ const MatchScreen = ({
   );
 };
 
-const PhoneVersions = ({ item, version }: Chosen): ReactNode => {
-  const app = useApp();
-  const now = useAtomValue(app.now);
-  const select = useAtomSet(app.selection);
-  const ago = useTimeAgo();
-  const [showsAll, setShowsAll] = useState(false);
-  const versions = newestFirst(item);
-
-  const close = () => {
-    setShowsAll(false);
-  };
-
-  return (
-    <>
-      <div className="mt-2 flex items-center justify-between">
-        <h2 className="font-semibold">Versions</h2>
-        <button
-          className="text-amber h-11 font-semibold"
-          onClick={() => {
-            setShowsAll(true);
-          }}
-          type="button"
-        >
-          See all {versions.length}
-        </button>
-      </div>
-      <div className="scroll-hidden -mx-4 flex gap-2 overflow-x-auto px-4 pb-0.5">
-        {versions.map((each) => (
-          <button
-            aria-pressed={each.number === version.number}
-            className="bg-panel grid w-28 shrink-0 rounded-lg px-3 py-2.5 text-left aria-pressed:bg-[#3a3d43]"
-            key={each.number}
-            onClick={() => {
-              select({ id: item.id, version: each.number });
-            }}
-            type="button"
-          >
-            <span className="font-semibold">Version {each.number}</span>
-            <small className="text-dim text-note">{ago(each.createdAt)}</small>
-          </button>
-        ))}
-      </div>
-      {showsAll && (
-        <Modal
-          className="bg-panel mt-auto mb-0 w-full max-w-none rounded-t-[22px] px-4 pt-2.5 pb-[max(34px,env(safe-area-inset-bottom))]"
-          label="All versions"
-          onClose={close}
-        >
-          <div className="flex items-center justify-between">
-            <h2 className="text-[19px]/[26px] font-semibold">All versions</h2>
-            <button
-              aria-label="Close"
-              className={`${iconButton} text-ink -mr-3`}
-              onClick={close}
-              type="button"
-            >
-              <X aria-hidden className="size-5" />
-            </button>
-          </div>
-          <div className="scroll-thin max-h-[60dvh] overflow-y-auto">
-            {versions.map((each) => (
-              <button
-                aria-pressed={each.number === version.number}
-                className="group border-line grid h-[50px] w-full grid-cols-[86px_1fr_auto] items-center border-t text-left"
-                key={each.number}
-                onClick={() => {
-                  select({ id: item.id, version: each.number });
-                  close();
-                }}
-                type="button"
-              >
-                <span className="group-aria-pressed:text-amber font-semibold">
-                  Version {each.number}
-                </span>
-                <span className="text-dim">{ago(each.createdAt)}</span>
-                <small className="text-dim text-note">
-                  {versionDate(app.place, each, now)}
-                </small>
-              </button>
-            ))}
-          </div>
-        </Modal>
-      )}
-    </>
-  );
-};
-
-const FileScreen = (): ReactNode => {
+export const Phone = ({ base }: { readonly base: Route }): ReactNode => {
   const app = useApp();
   const selected = useAtomValue(app.selected);
+  const clearSelection = useAtomSet(app.selection);
+  const { places } = useAtomValue(app.contents);
+  const { rail } = useAtomValue(app.onScreen);
   const { revision } = useAtomValue(app.listing);
-  const ago = useTimeAgo();
-
-  if (selected === null) {
-    return (
-      <>
-        <div className="flex h-13 items-center">
-          <BackButton />
-        </div>
-        <p className="font-semibold">
-          {revision === null ? "Loading" : "This file is gone"}
-        </p>
-        {revision !== null && (
-          <p className="text-dim">It was deleted, or its 14 days ended.</p>
-        )}
-      </>
-    );
-  }
-
-  const { item, version } = selected;
-  const type = typeOf(item, version);
-
-  const picture = (
-    <Picture className="h-15 w-20" item={item} version={version} />
-  );
-
-  return (
-    <div className="motion-safe:animate-rise pb-11" key={item.id}>
-      <div className="flex h-13 items-center">
-        <BackButton />
-      </div>
-      <div className="flex items-center gap-3.5">
-        {previewOf(item, version) === "none" ? (
-          picture
-        ) : (
-          <button
-            aria-label={`View ${nameOf(item, version)}`}
-            className="shrink-0"
-            onClick={() => {
-              viewEntry(entryOf(item, version));
-            }}
-            type="button"
-          >
-            {picture}
-          </button>
-        )}
-        <div className="min-w-0">
-          <h1 className="text-[19px]/[26px] font-semibold wrap-anywhere">
-            {shorten(nameOf(item, version), 40)}
-          </h1>
-          <p className="text-dim">
-            {versionAndSize(item, version)}, {ago(version.createdAt)}
-          </p>
-        </div>
-      </div>
-      <div className="mt-3.5 grid grid-cols-2">
-        <span className="grid">
-          <small className="text-dim text-note">From</small>
-          {version.from}
-        </span>
-        <span className="grid">
-          <small className="text-dim text-note">Added by</small>
-          <SenderName addedBy={version.addedBy} />
-        </span>
-      </div>
-      <DownloadButton
-        className="mt-3.5 h-12"
-        item={item}
-        label={
-          type === "android" ? "Download and install" : downloadLabel(type)
-        }
-        version={version}
-      />
-      {item.versions.length > 1 && (
-        <PhoneVersions item={item} version={version} />
-      )}
-      <h2 className="mt-[18px] mb-2 font-semibold">Links</h2>
-      <Links item={item} version={version} />
-      <div className="mt-4">
-        <KeepSwitch item={item} version={version} />
-      </div>
-      <DeleteButton item={item} version={version} />
-    </div>
-  );
-};
-
-export const Phone = (): ReactNode => {
-  const app = useApp();
-  const route = useRoute();
-  const selected = useAtomValue(app.selected);
   const [query, setQuery] = useAtom(app.query);
   const [picker, chooseFiles] = useFilePicker();
-  const showsFile = route.id !== null;
-  const showsMatch = !showsFile && route.screen === "match";
-  const showsSearch = !showsFile && route.screen === "search";
-  const showsHome = !showsFile && !showsMatch && !showsSearch;
+  const home = useRef<HTMLElement>(null);
 
-  useLayoutEffect(() => {
-    if (showsHome && query !== "") {
-      setQuery("");
-    }
-  }, [query, setQuery, showsHome]);
+  const open = base.id !== null;
+  const showsMatch = base.screen === "match";
+  const showsSearch = base.screen === "search";
+  const showsHome = !showsMatch && !showsSearch;
+  const peeking = showsHome && selected !== null;
 
   const openSearch = () => {
     if (showsHome) {
@@ -636,39 +362,62 @@ export const Phone = (): ReactNode => {
     }
   };
 
+  const dismiss = useEffectEvent(() => {
+    clearSelection({ id: null, version: null });
+
+    if (open) {
+      goBack();
+    }
+  });
+
   return (
-    <div className="flex h-dvh flex-col pt-[env(safe-area-inset-top)] text-[15px]/[21px]">
-      <main
-        className="scroll-hidden min-h-0 flex-1 overflow-y-auto px-4"
-        hidden={!showsHome}
-      >
-        <Home onAdd={chooseFiles} />
-      </main>
+    <div className="relative flex h-dvh flex-col overflow-hidden pt-[env(safe-area-inset-top)] text-[15px]/[21px] [--peek:calc(144px+max(16px,env(safe-area-inset-bottom)))]">
+      <div className="relative min-h-0 flex-1" hidden={!showsHome} inert={open}>
+        <main
+          className="scroll-hidden relative h-full overflow-y-auto px-4 pb-[88px]"
+          ref={home}
+        >
+          <Home onAdd={chooseFiles} />
+        </main>
+        <FastScroll days={rail} scroller={home} />
+      </div>
       <main
         className="scroll-hidden min-h-0 flex-1 overflow-y-auto px-4"
         hidden={!showsSearch}
+        inert={open}
       >
         <SearchScreen onAdd={chooseFiles} />
       </main>
-      {(showsFile || showsMatch) && (
-        <main className="scroll-hidden min-h-0 flex-1 overflow-y-auto px-4">
+      {showsMatch && (
+        <main
+          className="scroll-hidden min-h-0 flex-1 overflow-y-auto px-4"
+          inert={open}
+        >
           <Uploads phone />
-          {showsFile ? (
-            <FileScreen key={route.id} />
-          ) : (
-            <MatchScreen
-              key={JSON.stringify(route.target)}
-              target={route.target}
-            />
-          )}
+          <MatchScreen key={JSON.stringify(base.target)} target={base.target} />
         </main>
       )}
-      {showsHome && selected && (
-        <BottomPanel chosen={selected} key={selected.item.id} />
+      {(peeking || open) && (
+        <Drawer
+          entry={entryAt(selected, places, base.target)}
+          key={showsHome ? "home" : "results"}
+          loading={revision === null}
+          onClose={goBack}
+          onDismiss={dismiss}
+          onOpen={() => {
+            if (selected) {
+              go({ id: selected.item.id });
+            }
+          }}
+          open={open}
+          peeks={showsHome}
+        />
       )}
-      {(showsHome || showsSearch) && (
-        <div
-          className={`bg-panel flex gap-2.5 px-4 pt-2 pb-[max(16px,env(safe-area-inset-bottom))] ${showsSearch || !selected ? "border-line border-t" : ""}`}
+      {!showsMatch && (
+        <section
+          aria-label="Search and add files"
+          className={`bg-panel z-5 flex gap-2.5 px-4 pt-2 pb-[max(16px,env(safe-area-inset-bottom))] ${peeking ? "" : "border-line border-t"}`}
+          inert={open}
         >
           <SearchField
             className="bg-page h-12 min-w-0 flex-1"
@@ -695,7 +444,7 @@ export const Phone = (): ReactNode => {
           >
             <Plus aria-hidden className="size-5" />
           </button>
-        </div>
+        </section>
       )}
       {picker}
     </div>

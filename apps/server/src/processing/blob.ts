@@ -9,14 +9,16 @@ export interface Blob {
   readonly temporary: string;
 }
 
-export type Kind = "image" | "other" | "pdf" | "video";
+export type Kind = "audio" | "image" | "other" | "pdf" | "video";
 
 const signatures: readonly (readonly [Kind, RegExp])[] = [
   ["pdf", /^%PDF-/u],
   ["image", /^(?:\u00FF\u00D8\u00FF|\u0089PNG|GIF8[79]a|RIFF.{4}WEBP)/su],
   ["image", /^(?:II\*|MM.\*)/su],
   ["image", /^.{4}ftyp(?:avi[fs]|he[iv][cfmsx]|mif1|msf1)/su],
-  ["video", /^(?:.{4}ftyp(?!M4[AB])|.E\u00DF\u00A3|RIFF.{4}AVI )/su],
+  ["audio", /^(?:ID3\p{Cc}|fLaC|OggS|RIFF.{4}WAVE|.{4}ftypM4[AB])/su],
+  ["audio", /^\u00FF[\u00E2-\u00E7\u00F0-\u00FD]/u],
+  ["video", /^(?:.{4}ftyp|.E\u00DF\u00A3|RIFF.{4}AVI )/su],
 ];
 
 const mostPixels = 60_000_000;

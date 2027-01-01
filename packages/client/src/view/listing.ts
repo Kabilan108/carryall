@@ -74,6 +74,18 @@ export const isTarget =
     version.number === target.version &&
     place === target.place;
 
+export const entryAt = (
+  entry: Entry | null,
+  places: readonly Entry[],
+  target: Target | null
+): Entry | null =>
+  places.find(
+    (place) =>
+      isTarget(target)(place) &&
+      place.item.id === entry?.item.id &&
+      place.version.number === entry.version.number
+  ) ?? entry;
+
 const passesPlace = (
   { item, version }: Entry,
   filters: Filters,
@@ -123,7 +135,7 @@ export const machineTabs = (
   );
 
   return [
-    { count: entries.length, from: null, label: "All machines" },
+    { count: entries.length, from: null, label: "All" },
     ...machines.map(([from, count]) => ({ count, from, label: from })),
   ];
 };
@@ -166,34 +178,17 @@ export const groupByDay = (
 export const railDays = (
   place: Place,
   groups: readonly DayGroup[],
-  kept: boolean,
   now: number
 ): readonly RailDay[] => {
   const today = dayOf(place, now);
 
-  const counts = new Map(
-    groups.map(({ day, entries }) => [day, entries.length])
-  );
-
-  if (!kept) {
-    for (let age = 0; age < lifetimeDays; age += 1) {
-      counts.set(today - age, counts.get(today - age) ?? 0);
-    }
-  }
-
-  return [...counts]
-    .toSorted(([left], [right]) => right - left)
-    .map(([day, count]) => {
-      const name = dayName(place, day, today);
-
-      return {
-        count,
-        day,
-        label: `${name}, ${plural(count, "file")}`,
-        name,
-        shortName: shortDayName(place, day, today),
-      };
-    });
+  return groups.map(({ day, entries, name }) => ({
+    count: entries.length,
+    day,
+    label: `${name}, ${plural(entries.length, "file")}`,
+    name,
+    shortName: shortDayName(place, day, today),
+  }));
 };
 
 export const sameName = (

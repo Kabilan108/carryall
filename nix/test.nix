@@ -11,6 +11,7 @@
         enable = true;
         hosts = [ "localhost" ];
         self = "machine";
+        deviceKinds.machine = "server";
       };
 
       systemd.services.carryall.environment.CARRYALL_MIN_FREE_BYTES = "1000000";
@@ -37,6 +38,7 @@
     build = r"0\.1\.0 \([0-9a-f]{7,}(-dirty)?, [0-9]{4}-[0-9]{2}-[0-9]{2}\)"
     machine.succeed(f"carry --version | grep -E '{build}'")
     machine.succeed(f"carry status | grep -E '{build}'")
+    machine.succeed("curl -sf http://localhost:8347/api/status | jq -e '.deviceKinds.machine == \"server\"'")
 
     machine.succeed("dd if=/dev/urandom of=/tmp/large.bin bs=1M count=200")
     machine.succeed("carry put /tmp/large.bin --as large --keep")

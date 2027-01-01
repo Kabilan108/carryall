@@ -20,6 +20,7 @@ import type { ReactNode } from "react";
 
 import { iconButton, Marked, primary, quiet, SenderName } from "./controls.tsx";
 import { FileAnchor, useTimeAgo } from "./details.tsx";
+import { DeviceName } from "./filters.tsx";
 import { useApp } from "./hooks.ts";
 import { MatchPicture, Picture } from "./picture.tsx";
 
@@ -50,13 +51,13 @@ const Card = ({
         item={item}
         version={version}
       />
-      <span className="truncate font-semibold">{item.name}</span>
+      <span className="truncate font-semibold">{nameOf(item, version)}</span>
       <span className="text-dim flex justify-between gap-2 text-[13px]/5 whitespace-nowrap">
         <span className="truncate">{versionAndSize(item, version)}</span>
         <span>{ago(version.createdAt)}</span>
       </span>
       <span className="text-dim flex justify-between gap-2 text-[13px]/5 whitespace-nowrap">
-        <span className="truncate">{version.from}</span>
+        <DeviceName name={version.from} />
         <SenderName addedBy={version.addedBy} />
       </span>
     </button>
@@ -64,7 +65,7 @@ const Card = ({
 };
 
 const columns =
-  "grid-cols-[60px_minmax(0,1fr)_84px_72px] @2xl:grid-cols-[60px_minmax(0,1fr)_84px_84px_72px]";
+  "grid-cols-[60px_minmax(0,1fr)_104px_72px] @2xl:grid-cols-[60px_minmax(0,1fr)_104px_84px_72px]";
 
 const CopyButton = ({ item, version }: Chosen): ReactNode => {
   const { copyLink, origin } = useApp();
@@ -72,7 +73,8 @@ const CopyButton = ({ item, version }: Chosen): ReactNode => {
 
   return (
     <button
-      aria-label={`Copy link to ${item.name}`}
+      aria-label={`Copy link to ${nameOf(item, version)}`}
+      title="Copy link"
       className={iconButton}
       onClick={() => {
         copy(linksOf(item, version, origin)[0].url);
@@ -107,13 +109,13 @@ const Row = ({
         version={version}
       />
       <span className="text-ink grid pl-1">
-        <span className="truncate font-semibold">{item.name}</span>
+        <span className="truncate font-semibold">{nameOf(item, version)}</span>
         <small className="text-note text-dim truncate">
           {detailLabel(item, version)}
           {item.kept && showsKept ? ", kept" : ""}
         </small>
       </span>
-      <span className="truncate">{version.from}</span>
+      <DeviceName name={version.from} />
       <span className="hidden @2xl:block">
         <SenderName addedBy={version.addedBy} />
       </span>
@@ -133,8 +135,6 @@ const Result = ({
   readonly onOpen: (entry: Entry) => void;
   readonly words: string;
 }): ReactNode => {
-  const { copyLink, origin } = useApp();
-  const copy = useAtomSet(copyLink);
   const ago = useTimeAgo();
   const { item, match, version } = entry;
   const name = nameOf(item, version);
@@ -171,7 +171,7 @@ const Result = ({
         <span className="text-dim flex flex-wrap gap-x-3.5">
           <span>{sizeOrType(item, version)}</span>
           <span>{ago(version.createdAt)}</span>
-          <span>{version.from}</span>
+          <DeviceName name={version.from} />
           <SenderName addedBy={version.addedBy} />
         </span>
         <p className="mt-3 grid text-base">
@@ -196,15 +196,7 @@ const Result = ({
               {openLabel(entry)}
             </button>
           )}
-          <button
-            className={quiet}
-            onClick={() => {
-              copy(linksOf(item, version, origin)[0].url);
-            }}
-            type="button"
-          >
-            Copy link
-          </button>
+          <CopyButton item={item} version={version} />
         </span>
       </div>
     </div>
@@ -258,6 +250,7 @@ const DayHeading = ({
 );
 
 export const Days = ({
+  gallery,
   groups,
   kept,
   onOpen,
@@ -265,6 +258,7 @@ export const Days = ({
   selected,
   words,
 }: {
+  readonly gallery: boolean;
   readonly groups: readonly DayGroup[];
   readonly kept: boolean;
   readonly onOpen: (entry: Entry) => void;
@@ -272,51 +266,45 @@ export const Days = ({
   readonly selected: ItemId | null;
   readonly words: string;
 }): ReactNode => {
-  const firstRows = groups.find(({ name }) => name !== "Today");
+  const asCards = gallery && words === "";
+  const labelled = !gallery && words === "";
 
-  return groups.map((group) => {
-    const asCards = group.name === "Today" && words === "";
+  return groups.map((group, index) => (
+    <section className="pb-4" data-day={group.day} key={group.day}>
+      <DayHeading group={group} labelled={labelled && index === 0} />
+      {asCards && (
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(186px,1fr))] gap-x-4 gap-y-5">
+          {group.entries.map((entry) => (
+            <Card
+              entry={entry}
+              key={entry.item.id}
+              onSelect={onSelect}
+              selected={entry.item.id === selected}
+            />
+          ))}
+        </div>
+      )}
+      {!asCards &&
+        group.entries.map((entry) => {
+          const row = {
+            entry,
+            onSelect,
+            selected: entry.item.id === selected,
+          };
 
-    return (
-      <section className="pb-4" data-day={group.day} key={group.day}>
-        <DayHeading
-          group={group}
-          labelled={words === "" && group === firstRows}
-        />
-        {asCards && (
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(186px,1fr))] gap-x-4 gap-y-5">
-            {group.entries.map((entry) => (
-              <Card
-                entry={entry}
-                key={entry.item.id}
-                onSelect={onSelect}
-                selected={entry.item.id === selected}
-              />
-            ))}
-          </div>
-        )}
-        {!asCards &&
-          group.entries.map((entry) => {
-            const row = {
-              entry,
-              onSelect,
-              selected: entry.item.id === selected,
-            };
-
-            return words === "" ? (
-              <Row {...row} key={entry.item.id} showsKept={!kept} />
-            ) : (
-              <Result
-                {...row}
-                key={entry.item.id}
-                onOpen={onOpen}
-                words={words}
-              />
-            );
-          })}
-      </section>
-    );
-  });
+          return words === "" ? (
+            <Row {...row} key={entry.item.id} showsKept={!kept} />
+          ) : (
+            <Result
+              {...row}
+              key={entry.item.id}
+              onOpen={onOpen}
+              words={words}
+            />
+          );
+        })}
+    </section>
+  ));
 };
 
 export const Waiting = ({

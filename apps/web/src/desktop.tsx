@@ -9,17 +9,25 @@ import {
   newestFirst,
   previewOf,
   sizeOrType,
-  typeNames,
-  typeOf,
+  typeLabel,
 } from "@carryall/client/view/files";
-import type { Filters } from "@carryall/client/view/listing";
+import type { Entry } from "@carryall/client/view/listing";
+import { entryAt } from "@carryall/client/view/listing";
 import type { ItemId, Match } from "@carryall/contracts/domain";
 import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
-import { Plus, X } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
+import { LayoutGrid, Link, List, Plus, X } from "lucide-react";
 import type { ReactNode } from "react";
-import { Fragment, useRef } from "react";
+import {
+  Fragment,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+} from "react";
 
 import { Uploads, useFilePicker } from "./adding.tsx";
+import { ContentsList } from "./contents.tsx";
 import {
   iconButton,
   Modal,
@@ -31,85 +39,92 @@ import {
 import {
   DeleteButton,
   DownloadButton,
+  FolderNote,
   KeepSwitch,
   Links,
   useTimeAgo,
 } from "./details.tsx";
-import type { Layout } from "./hooks.ts";
-import { useApp } from "./hooks.ts";
+import { DeviceName, MachineTabs, SenderToggles } from "./filters.tsx";
+import type { Layout, ListStyle } from "./hooks.ts";
+import { useApp, useEscape, useListStyle } from "./hooks.ts";
 import { Days, Placeholder, Trouble, Waiting } from "./list.tsx";
-import { MatchPicture } from "./picture.tsx";
+import { Player } from "./media.tsx";
+import { MatchPicture, Picture } from "./picture.tsx";
 import { Rail } from "./rail.tsx";
-import { go, useRoute, viewEntry } from "./route.ts";
+import {
+  go,
+  goBack,
+  leaveItemAndSearch,
+  listScreen,
+  useRoute,
+  viewEntry,
+} from "./route.ts";
 
-const senders: readonly (readonly [string, Filters["addedBy"]])[] = [
-  ["Anyone", null],
-  ["You", "you"],
-  ["Agents", "agent"],
+const listStyles: readonly (readonly [ListStyle, LucideIcon, string])[] = [
+  ["gallery", LayoutGrid, "Gallery"],
+  ["list", List, "List"],
 ];
 
-export const MachineTabs = ({
-  className,
+const FilterBar = ({
+  listStyle,
+  onListStyle,
 }: {
-  readonly className: string;
+  readonly listStyle: ListStyle;
+  readonly onListStyle: (style: ListStyle) => void;
 }): ReactNode => {
   const app = useApp();
-  const { tabs } = useAtomValue(app.onScreen);
-  const [filters, setFilters] = useAtom(app.filters);
-
-  return tabs.map(({ count, from, label }) => (
-    <button
-      aria-pressed={filters.from === from}
-      className={`text-dim shrink-0 font-medium whitespace-nowrap ${className}`}
-      key={label}
-      onClick={() => {
-        setFilters({ ...filters, from });
-      }}
-      type="button"
-    >
-      {label} <span className="ml-0.5 font-normal opacity-75">{count}</span>
-    </button>
-  ));
-};
-
-const FilterBar = (): ReactNode => {
-  const app = useApp();
   const { total, words } = useAtomValue(app.onScreen);
-  const [filters, setFilters] = useAtom(app.filters);
+  const { kept } = useAtomValue(app.filters);
 
   return (
-    <div className="border-line flex items-center gap-[18px] border-b px-6 whitespace-nowrap max-[1280px]:px-4">
-      <div
-        aria-label="From"
-        className="scroll-hidden -mx-1 flex min-w-0 gap-px overflow-x-auto p-1"
-        role="group"
-      >
-        <MachineTabs className="hover:text-ink aria-pressed:bg-raise aria-pressed:text-ink h-8 rounded-[7px] px-[9px] pointer-coarse:h-11" />
-      </div>
-      <label className="text-dim flex items-center gap-2">
-        <span className="min-[1000px]:max-[1279px]:sr-only">Added by</span>
-        <select
-          className="border-line bg-page text-ink h-8 rounded-[7px] border px-1.5 font-medium pointer-coarse:h-11"
-          onChange={({ target }) => {
-            setFilters({
-              ...filters,
-              addedBy: senders[target.selectedIndex]?.[1] ?? null,
-            });
-          }}
-          value={filters.addedBy ?? ""}
+    <div className="border-line @container flex items-center border-b px-6 max-[1280px]:px-4">
+      <div className="flex min-w-0 flex-1 items-center gap-2 whitespace-nowrap">
+        <div
+          aria-label="From"
+          className="scroll-hidden -mx-1 flex min-w-0 gap-px overflow-x-auto p-1"
+          role="group"
         >
-          {senders.map(([label, value]) => (
-            <option key={label} value={value ?? ""}>
-              {label}
-            </option>
-          ))}
-        </select>
-      </label>
-      <span className="text-dim ml-auto max-[1280px]:hidden" role="status">
-        {words === ""
-          ? "Newest first"
-          : `${plural(total, "result")}, newest first`}
-      </span>
+          <MachineTabs phone={false} />
+        </div>
+        <SenderToggles phone={false} />
+        {words === "" ? (
+          <>
+            <span className="text-dim text-note ml-auto hidden truncate pl-4 @5xl:block">
+              {kept
+                ? "Kept files stay until you delete them"
+                : "Files are deleted after 14 days unless you keep them"}
+            </span>
+            <div
+              aria-label="Show as"
+              className="ml-auto flex shrink-0 gap-px pl-2 @5xl:ml-0"
+              role="group"
+            >
+              {listStyles.map(([style, Icon, label]) => (
+                <button
+                  aria-label={label}
+                  aria-pressed={listStyle === style}
+                  className={`${iconButton} aria-pressed:bg-raise aria-pressed:text-ink size-8 rounded-[7px]`}
+                  key={style}
+                  onClick={() => {
+                    onListStyle(style);
+                  }}
+                  title={label}
+                  type="button"
+                >
+                  <Icon aria-hidden className="size-[18px]" />
+                </button>
+              ))}
+            </div>
+          </>
+        ) : (
+          <span
+            className="text-dim ml-auto hidden pl-4 @3xl:block"
+            role="status"
+          >
+            {plural(total, "result")}, newest first
+          </span>
+        )}
+      </div>
     </div>
   );
 };
@@ -155,17 +170,44 @@ const Hero = ({
   readonly match: Match | null;
   readonly onView: () => void;
 }): ReactNode => {
-  const picture = (
-    <MatchPicture
-      className="h-[168px] w-full"
-      hitHeight={closeCrop}
-      item={item}
-      match={match}
-      version={version}
-    />
-  );
+  const preview = previewOf(item, version);
 
-  return previewOf(item, version) === "none" ? (
+  if (preview === "audio" || preview === "video") {
+    return (
+      <Player
+        className={
+          preview === "video" ? "max-h-[40dvh] w-full bg-black" : "w-full"
+        }
+        item={item}
+        kind={preview}
+        version={version}
+      />
+    );
+  }
+
+  if (version.folder) {
+    return <ContentsList item={item} key={version.number} version={version} />;
+  }
+
+  const picture =
+    preview === "picture" && !match?.box ? (
+      <Picture
+        className="min-h-24 w-full"
+        imageClassName="mx-auto max-h-[40dvh] w-full object-contain"
+        item={item}
+        version={version}
+      />
+    ) : (
+      <MatchPicture
+        className="h-[168px] w-full"
+        hitHeight={closeCrop}
+        item={item}
+        match={match}
+        version={version}
+      />
+    );
+
+  return preview === "none" ? (
     picture
   ) : (
     <button
@@ -182,12 +224,13 @@ const Hero = ({
 const Side = ({
   onClosed,
   onView,
+  selected,
 }: {
   readonly onClosed: () => void;
   readonly onView: () => void;
+  readonly selected: Entry | null;
 }): ReactNode => {
   const app = useApp();
-  const selected = useAtomValue(app.panel);
   const listing = useAtomValue(app.listing);
   const open = useAtomValue(app.openItem);
   const copy = useAtomSet(app.copyLink);
@@ -214,7 +257,7 @@ const Side = ({
         {nameOf(item, version)}
       </h2>
       <p className="text-dim">
-        {typeNames[typeOf(item, version)]}
+        {typeLabel(item, version)}
         {item.kind === "link" ? "" : `, ${sizeOrType(item, version)}`}
         {hasVersions(item) ? `, version ${version.number}` : ""}
       </p>
@@ -226,18 +269,22 @@ const Side = ({
           version={version}
         />
         <button
-          className={`${quiet} px-[11px]`}
+          aria-label="Copy link"
+          className={iconButton}
           onClick={() => {
             copy(linksOf(item, version, app.origin)[0].url);
           }}
+          title="Copy link"
           type="button"
         >
-          Copy link
+          <Link aria-hidden className="size-[18px]" />
         </button>
       </div>
       <dl className="[&>dt]:text-dim mt-[18px] grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 [&>dd]:text-right">
         <dt>From</dt>
-        <dd>{version.from}</dd>
+        <dd>
+          <DeviceName name={version.from} />
+        </dd>
         <dt>Added by</dt>
         <dd>
           <SenderName addedBy={version.addedBy} />
@@ -245,8 +292,8 @@ const Side = ({
         <dt>Added</dt>
         <dd>{ago(version.createdAt)}</dd>
       </dl>
-      <h3 className="mt-[18px] mb-2 font-semibold">Links</h3>
       <Links item={item} version={version} />
+      <FolderNote version={version} />
       {item.versions.length > 1 && <Versions item={item} version={version} />}
       <div className="mt-[18px]">
         <KeepSwitch item={item} version={version} />
@@ -265,10 +312,10 @@ export const Desktop = ({
 }): ReactNode => {
   const app = useApp();
   const route = useRoute();
-  const { search } = useAtomValue(app.contents);
   const shown = useAtomValue(app.onScreen);
   const filters = useAtomValue(app.filters);
-  const selected = useAtomValue(app.selected);
+  const { places } = useAtomValue(app.contents);
+  const selected = entryAt(useAtomValue(app.selected), places, route.target);
   const clearSelection = useAtomSet(app.selection);
   const [query, setQuery] = useAtom(app.query);
   const [picker, chooseFiles] = useFilePicker();
@@ -276,21 +323,85 @@ export const Desktop = ({
   const wide = layout === "wide";
   const drawer = layout === "narrow";
 
-  const select = (id: ItemId) => {
-    go({ id }, route.id === null ? "push" : "replace");
-  };
+  const [listStyle, setListStyle] = useListStyle();
+  const showsItem = route.id !== null && route.screen !== "view";
+  const open = selected !== null || showsItem;
+
+  useEffect(() => {
+    scroller.current
+      ?.querySelector('[aria-pressed="true"]')
+      ?.scrollIntoView({ behavior: "instant", block: "nearest" });
+  }, [listStyle]);
 
   const deselect = () => {
     clearSelection({ id: null, version: null });
 
     if (route.id !== null) {
-      go({}, "replace");
+      goBack();
     }
   };
 
+  const select = (id: ItemId) => {
+    if (id === selected?.item.id) {
+      deselect();
+
+      return;
+    }
+
+    go(
+      { id, screen: listScreen(route.screen) },
+      route.id === null ? "push" : "replace"
+    );
+  };
+
+  useEscape(open && !drawer, deselect);
+
+  const clickAway = useEffectEvent(({ target }: MouseEvent) => {
+    if (
+      open &&
+      !drawer &&
+      target instanceof Element &&
+      target.isConnected &&
+      document.getSelection()?.isCollapsed !== false &&
+      target.closest("a, aside, button, dialog, input, label") === null
+    ) {
+      deselect();
+    }
+  });
+
+  useEffect(() => {
+    const listen = (event: MouseEvent) => {
+      clickAway(event);
+    };
+
+    document.addEventListener("click", listen);
+
+    return () => {
+      document.removeEventListener("click", listen);
+    };
+  }, []);
+
+  const leaveItem = useEffectEvent(() => {
+    clearSelection({ id: null, version: null });
+  });
+
+  useLayoutEffect(() => {
+    if (route.id === null) {
+      leaveItem();
+    }
+  }, [route.id]);
+
   const changeQuery = (text: string) => {
+    if (route.screen === "list") {
+      go({ screen: "search" });
+    } else if (route.id !== null && text === "") {
+      leaveItemAndSearch();
+    } else if (route.id !== null || text === "") {
+      goBack();
+    }
+
+    clearSelection({ id: null, version: null });
     setQuery(text);
-    deselect();
     scroller.current?.scrollTo({ behavior: "instant", top: 0 });
   };
 
@@ -302,23 +413,21 @@ export const Desktop = ({
           viewEntry(selected);
         }
       }}
+      selected={selected}
     />
   );
 
-  const sideWidth = wide ? "368px" : "324px";
   const columns = `${wide ? "168px" : "124px"} minmax(0,1fr)`;
 
   return (
     <div
       className="grid h-dvh grid-rows-[64px_minmax(0,1fr)]"
-      style={{
-        gridTemplateColumns: drawer ? columns : `${columns} ${sideWidth}`,
-      }}
+      style={{ gridTemplateColumns: columns }}
     >
       <header
         className="border-line col-span-full grid items-center border-b"
         style={{
-          gridTemplateColumns: `${columns} ${drawer ? "auto" : sideWidth}`,
+          gridTemplateColumns: `${columns} auto`,
         }}
       >
         <h1 className="pl-7 text-lg font-bold max-[1280px]:pl-4">Carryall</h1>
@@ -344,9 +453,14 @@ export const Desktop = ({
         </button>
         {picker}
       </header>
-      <Rail dots={wide ? 6 : 3} onOpenPlace={deselect} scroller={scroller} />
-      <main className="grid min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[56px_minmax(0,1fr)]">
-        <FilterBar />
+      <Rail
+        onOpenPlace={() => {
+          go({}, "replace");
+        }}
+        scroller={scroller}
+      />
+      <main className="relative grid min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[56px_minmax(0,1fr)]">
+        <FilterBar listStyle={listStyle} onListStyle={setListStyle} />
         <div
           className="scroll-thin @container relative overflow-y-auto px-6 motion-safe:scroll-smooth max-[1280px]:px-4"
           key={`${filters.kept} ${filters.from} ${filters.addedBy}`}
@@ -360,6 +474,7 @@ export const Desktop = ({
               <Placeholder onAdd={chooseFiles} phone={false} />
             ) : (
               <Days
+                gallery={listStyle === "gallery"}
                 groups={shown.groups}
                 kept={filters.kept}
                 onOpen={viewEntry}
@@ -371,16 +486,25 @@ export const Desktop = ({
           </Waiting>
           {shown.groups.length > 1 && <div className="h-[calc(100%-160px)]" />}
         </div>
+        {open && !drawer && (
+          <aside
+            aria-label="Selected file"
+            className={`border-line absolute top-14 right-0 bottom-0 z-10 border-l shadow-[-16px_0_32px_#0006] ${wide ? "w-[368px]" : "w-[324px]"} ${sideBox}`}
+          >
+            <button
+              aria-label="Close"
+              className={`-mt-2 -mr-3 mb-1 ml-auto ${iconButton}`}
+              onClick={deselect}
+              title="Close"
+              type="button"
+            >
+              <X aria-hidden className="size-5" />
+            </button>
+            {side}
+          </aside>
+        )}
       </main>
-      {!drawer && (
-        <aside
-          aria-label="Selected file"
-          className={`border-line border-l ${sideBox}`}
-        >
-          <Waiting waiting={search.pending}>{side}</Waiting>
-        </aside>
-      )}
-      {drawer && route.id !== null && (
+      {drawer && showsItem && (
         <Modal
           className={`mr-0 ml-auto h-dvh max-h-none w-[368px] max-w-none ${sideBox}`}
           label="Selected file"

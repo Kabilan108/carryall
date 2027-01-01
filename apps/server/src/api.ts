@@ -1,9 +1,11 @@
 import { CarryallApi, ItemList } from "@carryall/contracts/api";
 import { Status } from "@carryall/contracts/domain";
+import { NotFound } from "@carryall/contracts/errors";
 import { Effect, Layer } from "effect";
 import { HttpApiBuilder } from "effect/http-api";
 
 import { version } from "../package.json";
+import { Callers } from "./callers.ts";
 import { Caller } from "./guard.ts";
 import { Items } from "./items.ts";
 import { Processing } from "./processing/processing.ts";
@@ -16,12 +18,24 @@ const ItemHandlers = HttpApiBuilder.group(
   Effect.fnUntraced(function* handleItems(handlers) {
     const items = yield* Items;
     const processing = yield* Processing;
+    const search = yield* Search;
     const uploads = yield* Uploads;
 
     return handlers.handleAll({
       addLink: Effect.fnUntraced(function* addLink({ payload }) {
         return yield* uploads.addLink(payload, yield* Caller);
       }, Effect.ensuring(processing.wake)),
+      contents: Effect.fnUntraced(function* contents({ params }) {
+        const { versions } = yield* items.get(params.id);
+
+        const found = versions.find(({ number }) => number === params.number);
+
+        return found === undefined
+          ? yield* new NotFound({ what: "version" })
+          : yield* processing.contents(found.sha256);
+      }),
+      foundText: ({ params, query }) =>
+        search.foundText(params.id, params.number, query.q),
       get: ({ params }) => items.get(params.id),
       list: Effect.fnUntraced(function* list({ query }) {
         const revision = yield* items.revision;
@@ -64,6 +78,7 @@ const SystemHandlers = HttpApiBuilder.group(
   CarryallApi,
   "system",
   Effect.fnUntraced(function* handleSystem(handlers) {
+    const callers = yield* Callers;
     const search = yield* Search;
     const uploads = yield* Uploads;
 
@@ -75,6 +90,7 @@ const SystemHandlers = HttpApiBuilder.group(
         return new Status({
           acceptingUploads: available > 0,
           device: yield* Caller,
+          deviceKinds: callers.kinds,
           freeBytes,
           version,
         });

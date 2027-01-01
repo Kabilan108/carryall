@@ -20,12 +20,16 @@ import { groupNote, keepNote, versionNote } from "./expiry.ts";
 import { failureText } from "./failures.ts";
 import {
   detailLabel,
+  lengthLabel,
   linksOf,
+  nameOf,
   newestVersion,
   previewOf,
   shorten,
+  shownVersions,
   thumbnailOf,
   typeOf,
+  versionAndSize,
   webAddress,
 } from "./files.ts";
 import type { Entry, Target } from "./listing.ts";
@@ -84,6 +88,7 @@ const version = (
     mediaType: "application/octet-stream",
     number,
     pageCount: null,
+    seconds: null,
     sha256: Sha256.make(String(number % 10).repeat(64)),
     size: 48_200_000,
     thumbnail: "none",
@@ -122,6 +127,23 @@ const pdfWith = (pageCount: number | null) => {
     previewOf(item("a", [only]), only),
     detailLabel(item("a", [only]), only),
   ];
+};
+
+const stripNumbers = (count: number, selected: number) => {
+  const versions = Array.from({ length: count }, (_, index) =>
+    version(count - index, index)
+  );
+
+  const [newestOne = version(1, 0), ...older] = versions;
+  const koma = item("koma", [newestOne, ...older]);
+
+  return shownVersions(koma, version(selected, 0)).map(({ number }) => number);
+};
+
+const shownArchive = (folder: boolean) => {
+  const only = version(1, 0, { fileName: "photos.tar.zst", folder });
+
+  return [nameOf(item("a", [only]), only), typeOf(item("a", [only]), only)];
 };
 
 const newest = (items: readonly Item[]) =>
@@ -245,6 +267,11 @@ describe("files", () => {
     ]);
   });
 
+  it("shows a folder without its archive ending, but not a real archive", () => {
+    assert.deepStrictEqual(shownArchive(true), ["photos", "folder"]);
+    assert.deepStrictEqual(shownArchive(false), ["photos.tar.zst", "archive"]);
+  });
+
   it("only links to web addresses", () => {
     assert.strictEqual(linkTo("https://a.example/b"), "https://a.example/b");
     assert.isNull(linkTo("data:text/html,<b>"));
@@ -268,7 +295,7 @@ describe("files", () => {
     assert.deepStrictEqual(links, [
       {
         label: "Always version 7",
-        text: "carryall/f/77777777…",
+        text: "carryall/f/7777777777777777",
         url: "https://carryall.example.ts.net/f/7777777777777777/koma-release.apk",
       },
       {
@@ -311,6 +338,37 @@ describe("files", () => {
   it("previews a PDF once its pages are counted", () => {
     assert.deepStrictEqual(pdfWith(null), ["none", "PDF"]);
     assert.deepStrictEqual(pdfWith(9), ["pages", "9 pages"]);
+  });
+
+  it("says how long recordings and videos are", () => {
+    assert.deepStrictEqual([0, 9, 95, 3600, 4265].map(lengthLabel), [
+      "0:00",
+      "0:09",
+      "1:35",
+      "1:00:00",
+      "1:11:05",
+    ]);
+
+    const memo = version(1, 0, {
+      fileName: "memo.m4a",
+      mediaType: "audio/mp4",
+      seconds: 95,
+      size: 837_000,
+    });
+
+    const only = item("a", [memo]);
+    assert.strictEqual(detailLabel(only, memo), "Recording, 1:35");
+    assert.strictEqual(versionAndSize(only, memo), "837 KB, 1:35");
+
+    const named = item("a", [memo], { alias: Alias.make("memo") });
+    assert.strictEqual(detailLabel(named, memo), "Version 1, 1:35");
+    assert.strictEqual(versionAndSize(named, memo), "Version 1, 837 KB, 1:35");
+  });
+
+  it("shows the five newest versions and the selected one", () => {
+    assert.deepStrictEqual(stripNumbers(5, 1), [5, 4, 3, 2, 1]);
+    assert.deepStrictEqual(stripNumbers(8, 8), [8, 7, 6, 5, 4]);
+    assert.deepStrictEqual(stripNumbers(8, 2), [8, 7, 6, 5, 4, 2]);
   });
 
   it("shortens long names in the middle", () => {
@@ -393,7 +451,7 @@ describe("listing", () => {
         count,
       ]),
       [
-        ["All machines", 2],
+        ["All", 2],
         ["iPad", 1],
         ["sietch", 1],
       ]
@@ -407,7 +465,7 @@ describe("listing", () => {
         count,
       ]),
       [
-        ["All machines", 1],
+        ["All", 1],
         ["iPad", 0],
         ["sietch", 1],
       ]
@@ -427,27 +485,20 @@ describe("listing", () => {
     );
   });
 
-  it("puts all fourteen days on the rail, and only used days for kept files", () => {
-    const recent = railDays(
+  it("puts only days with files on the rail", () => {
+    const days = railDays(
       london,
-      groupByDay(london, newest([koma, photo, released]), now),
-      false,
+      groupByDay(london, newest([koma, photo, kept]), now),
       now
     );
 
-    const onlyKept = railDays(
-      london,
-      groupByDay(london, newest([kept]), now),
-      true,
-      now
-    );
-
-    assert.strictEqual(recent.length, 15);
-    assert.strictEqual(recent[1]?.label, "Yesterday, 1 file");
-    assert.strictEqual(recent[2]?.count, 0);
     assert.deepStrictEqual(
-      onlyKept.map(({ shortName }) => shortName),
-      ["9 Nov"]
+      days.map(({ label, shortName }) => [shortName, label]),
+      [
+        ["Today", "Today, 1 file"],
+        ["Yesterday", "Yesterday, 1 file"],
+        ["9 Nov", "9 November, 1 file"],
+      ]
     );
   });
 

@@ -1,7 +1,6 @@
-import type { Item, Sender, Sha256, Version } from "@carryall/contracts/domain";
+import type { Item, Sender, Version } from "@carryall/contracts/domain";
 import {
   filePath,
-  itemPath,
   newestPath,
   pagePath,
   thumbnailPath,
@@ -16,6 +15,7 @@ export type FileType =
   | "audio"
   | "disk"
   | "file"
+  | "folder"
   | "image"
   | "link"
   | "model"
@@ -29,6 +29,7 @@ export const typeNames: Readonly<Record<FileType, string>> = {
   audio: "Recording",
   disk: "Disk image",
   file: "File",
+  folder: "Folder",
   image: "Image",
   link: "Web page",
   model: "3D model",
@@ -60,6 +61,10 @@ export const typeOf = (item: Item, version: Version): FileType => {
     return "link";
   }
 
+  if (version.folder) {
+    return "folder";
+  }
+
   if (item.kind === "text") {
     return "text";
   }
@@ -88,8 +93,15 @@ export const newestVersion = (item: Item): Version => {
   return newest;
 };
 
-export const nameOf = (item: Item, version: Version): string =>
-  item.kind === "link" ? item.name : version.fileName;
+export const nameOf = (item: Item, version: Version): string => {
+  if (item.kind === "link") {
+    return item.name;
+  }
+
+  return version.folder
+    ? version.fileName.replace(/\.tar\.zst$/u, "")
+    : version.fileName;
+};
 
 export const hasVersions = (item: Item): boolean =>
   item.versions.length > 1 || item.alias !== null;
@@ -99,13 +111,31 @@ export const senderNames: Readonly<Record<Sender, string>> = {
   you: "You",
 };
 
+const twoDigits = (value: number): string => String(value).padStart(2, "0");
+
+export const lengthLabel = (seconds: number): string => {
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor(seconds / 60) % 60;
+  const rest = twoDigits(seconds % 60);
+
+  return hours === 0
+    ? `${minutes}:${rest}`
+    : `${hours}:${twoDigits(minutes)}:${rest}`;
+};
+
+const withLength = (text: string, { seconds }: Version): string =>
+  seconds === null ? text : `${text}, ${lengthLabel(seconds)}`;
+
+export const typeLabel = (item: Item, version: Version): string =>
+  withLength(typeNames[typeOf(item, version)], version);
+
 export const detailLabel = (item: Item, version: Version): string => {
   if (hasVersions(item)) {
-    return `Version ${version.number}`;
+    return withLength(`Version ${version.number}`, version);
   }
 
   return version.pageCount === null
-    ? typeNames[typeOf(item, version)]
+    ? typeLabel(item, version)
     : plural(version.pageCount, "page");
 };
 
@@ -113,9 +143,12 @@ export const sizeOrType = (item: Item, version: Version): string =>
   item.kind === "link" ? "Link" : sizeLabel(version.size);
 
 export const versionAndSize = (item: Item, version: Version): string =>
-  hasVersions(item)
-    ? `Version ${version.number}, ${sizeLabel(version.size)}`
-    : sizeOrType(item, version);
+  withLength(
+    hasVersions(item)
+      ? `Version ${version.number}, ${sizeLabel(version.size)}`
+      : sizeOrType(item, version),
+    version
+  );
 
 export const downloadLabel = (type: FileType): string => {
   if (type === "android") {
@@ -179,7 +212,7 @@ export const previewOf = (item: Item, version: Version): Preview => {
 };
 
 export interface FileLink {
-  readonly label: string;
+  readonly label: string | null;
   readonly url: string;
   readonly text: string;
 }
@@ -190,26 +223,8 @@ const shortHost = (origin: string): string => {
   return /^[\d.:[\]]+$/u.test(host) ? host : host.replace(/[.:].*$/u, "");
 };
 
-const versionLink = (
-  origin: string,
-  sha256: Sha256,
-  fileName: string,
-  label: string
-): FileLink => ({
-  label,
-  text: `${shortHost(origin)}/f/${sha256.slice(0, 8)}…`,
-  url: `${origin}${filePath(sha256, fileName)}`,
-});
-
-const newestLink = (origin: string, item: Item): FileLink => ({
-  label: "Always the newest version",
-  text: `${shortHost(origin)}${
-    item.alias === null
-      ? `${itemPath(item.id).slice(0, 11)}…/latest`
-      : newestPath(item)
-  }`,
-  url: `${origin}${newestPath(item)}`,
-});
+const withoutScheme = (url: string): string =>
+  url.replace(/^https?:\/\//iu, "");
 
 export const linksOf = (
   item: Item,
@@ -219,23 +234,47 @@ export const linksOf = (
   const address = webAddress(item);
 
   if (address !== null) {
-    return [
-      {
-        label: "Web address",
-        text: address.replace(/^https?:\/\//iu, ""),
-        url: address,
-      },
-    ];
+    return [{ label: null, text: withoutScheme(address), url: address }];
   }
 
-  const exact = versionLink(
-    origin,
-    version.sha256,
-    version.fileName,
-    hasVersions(item) ? `Always version ${version.number}` : "Link"
-  );
+  const linkTo = (
+    label: string | null,
+    path: string,
+    shown: string
+  ): FileLink => ({
+    label,
+    text: `${shortHost(origin)}${shown}`,
+    url: `${origin}${path}`,
+  });
 
-  return hasVersions(item) ? [exact, newestLink(origin, item)] : [exact];
+  const exact = filePathOf(version);
+  const newest = newestPath(item);
+  const shownExact = exact.slice(0, exact.lastIndexOf("/"));
+
+  const shownNewest =
+    item.alias === null
+      ? newest.replace(/^(?<start>\/i\/.{8}).*(?=\/latest$)/u, "$<start>…")
+      : newest;
+
+  return hasVersions(item)
+    ? [
+        linkTo(`Always version ${version.number}`, exact, shownExact),
+        linkTo("Always the newest version", newest, shownNewest),
+      ]
+    : [linkTo(null, exact, shownExact)];
+};
+
+const newestShown = 5;
+
+export const shownVersions = (
+  item: Item,
+  selected: Version
+): readonly Version[] => {
+  const versions = newestFirst(item);
+
+  return versions.filter(
+    ({ number }, index) => index < newestShown || number === selected.number
+  );
 };
 
 export const shorten = (name: string, longest: number): string =>

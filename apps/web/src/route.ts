@@ -3,7 +3,7 @@ import { targetOf } from "@carryall/client/view/listing";
 import { ItemId } from "@carryall/contracts/domain";
 import { itemPath } from "@carryall/contracts/routes";
 import { Option, Schema } from "effect";
-import { useSyncExternalStore } from "react";
+import { useState, useSyncExternalStore } from "react";
 
 const Saved = Schema.Struct({
   page: Schema.NullOr(Schema.Int),
@@ -24,7 +24,12 @@ export interface Route {
   readonly target: Target | null;
 }
 
-const home: Route = { id: null, page: null, screen: "list", target: null };
+export const home: Route = {
+  id: null,
+  page: null,
+  screen: "list",
+  target: null,
+};
 
 const readEntry = Schema.decodeUnknownOption(Saved);
 
@@ -75,6 +80,19 @@ const snapshot = (): Route => {
 export const useRoute = (): Route =>
   useSyncExternalStore(subscribe, snapshot, () => home);
 
+export const useRouteBelowViewer = (): Route => {
+  const route = useRoute();
+  const [below, setBelow] = useState(route);
+
+  if (route.screen !== "view" && route !== below) {
+    setBelow(route);
+
+    return route;
+  }
+
+  return below;
+};
+
 export const go = (
   change: Partial<Route>,
   mode: "push" | "replace" = "push"
@@ -95,6 +113,9 @@ export const go = (
   refresh();
 };
 
+export const listScreen = (screen: Route["screen"]): "list" | "search" =>
+  screen === "list" ? "list" : "search";
+
 export const viewEntry = (entry: Entry): void => {
   go({
     id: entry.item.id,
@@ -102,14 +123,6 @@ export const viewEntry = (entry: Entry): void => {
     screen: "view",
     target: targetOf(entry),
   });
-};
-
-export const leaveClosedItem = (open: ItemId | null): void => {
-  const { id, screen } = snapshot();
-
-  if (open === null && id !== null && screen !== "view") {
-    go(home, "replace");
-  }
 };
 
 export const forgetSearchScreens = (): void => {
@@ -125,5 +138,17 @@ export const goBack = (): void => {
     go(home, "replace");
   } else {
     window.history.back();
+  }
+};
+
+export const leaveItemAndSearch = (): void => {
+  window.history.go(-2);
+};
+
+export const leaveClosedItem = (open: ItemId | null): void => {
+  const { id, screen } = snapshot();
+
+  if (open === null && id !== null && screen !== "view") {
+    goBack();
   }
 };

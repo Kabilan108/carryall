@@ -9,7 +9,7 @@ import {
   typeOf,
   webAddress,
 } from "@carryall/client/view/files";
-import type { ItemId } from "@carryall/contracts/domain";
+import type { ItemId, Version } from "@carryall/contracts/domain";
 import { filePath } from "@carryall/contracts/routes";
 import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
 import { Option } from "effect";
@@ -126,7 +126,7 @@ const LinkRow = ({
   readonly onCopy: (url: string) => void;
 }): ReactNode => (
   <button
-    aria-label={`Copy link: ${link.label}`}
+    aria-label={link.label === null ? "Copy link" : `Copy link: ${link.label}`}
     className="bg-raise text-dim hover:text-ink flex min-w-0 flex-1 items-center justify-between gap-3 px-3 py-2 text-left hover:bg-[#30333a] max-[700px]:min-h-14"
     onClick={() => {
       onCopy(link.url);
@@ -135,7 +135,9 @@ const LinkRow = ({
     type="button"
   >
     <span className="grid min-w-0">
-      <small className="text-note text-dim">{link.label}</small>
+      {link.label !== null && (
+        <small className="text-note text-dim">{link.label}</small>
+      )}
       <span className="text-ink truncate font-medium">{link.text}</span>
     </span>
     <Copy aria-hidden className="size-[18px] shrink-0" />
@@ -149,7 +151,8 @@ export const Links = ({ item, version }: Chosen): ReactNode => {
   const [first, ...rest] = linksOf(item, version, origin);
 
   return (
-    <>
+    <section aria-label="Links" className="mt-[18px]">
+      {rest.length > 0 && <h3 className="mb-2 font-semibold">Links</h3>}
       <div className="grid gap-px overflow-hidden rounded-lg">
         <div className="flex">
           <LinkRow key={first.url} link={first} onCopy={copy} />
@@ -175,9 +178,21 @@ export const Links = ({ item, version }: Chosen): ReactNode => {
           <QrImage text={first.url} />
         </div>
       )}
-    </>
+    </section>
   );
 };
+
+export const FolderNote = ({
+  version,
+}: {
+  readonly version: Version;
+}): ReactNode =>
+  version.folder && (
+    <p className="text-dim text-note mt-3">
+      Downloads from here as a .tar.zst archive. On a computer, carry get gives
+      you the folder.
+    </p>
+  );
 
 export const KeepSwitch = ({ item, version }: Chosen): ReactNode => {
   const { now, place, setKept } = useApp();
@@ -213,7 +228,7 @@ export const DeleteButton = ({ item, version }: Chosen): ReactNode => {
 
   return (
     <button
-      className="text-dim hover:bg-raise hover:text-ink mt-3 -ml-2 inline-flex h-9 items-center gap-2 rounded-lg px-2 font-medium max-[700px]:h-12 pointer-coarse:min-h-11"
+      className="text-danger hover:bg-raise mt-3 -ml-2 inline-flex h-9 items-center gap-2 rounded-lg px-2 font-medium max-[700px]:h-12 pointer-coarse:min-h-11"
       onClick={() => {
         ask({ item, version });
       }}

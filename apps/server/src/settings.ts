@@ -1,7 +1,12 @@
+import { DeviceKind } from "@carryall/contracts/domain";
 import { Config, Context, Layer, Schema } from "effect";
 
 const settings = Config.all({
   data: Config.NonEmptyString("CARRYALL_DATA"),
+  deviceKinds: Config.schema(
+    Schema.fromJsonString(Schema.Record(Schema.String, DeviceKind)),
+    "CARRYALL_DEVICE_KINDS"
+  ).pipe(Config.withDefault({})),
   deviceNames: Config.schema(
     Schema.fromJsonString(Schema.Record(Schema.String, Schema.String)),
     "CARRYALL_DEVICE_NAMES"

@@ -1,6 +1,7 @@
 import type { App } from "@carryall/client/state/app";
 import { findItem, isTarget } from "@carryall/client/view/listing";
 import {
+  useAtom,
   useAtomMount,
   useAtomSet,
   useAtomSubscribe,
@@ -15,7 +16,13 @@ import { Desktop } from "./desktop.tsx";
 import { DeleteDialog } from "./details.tsx";
 import { AppContext, useApp, useLayout } from "./hooks.ts";
 import { Phone } from "./phone.tsx";
-import { go, goBack, leaveClosedItem, useRoute } from "./route.ts";
+import {
+  go,
+  goBack,
+  leaveClosedItem,
+  useRoute,
+  useRouteBelowViewer,
+} from "./route.ts";
 import { Viewer } from "./viewer.tsx";
 
 const Background = (): ReactNode => {
@@ -119,8 +126,42 @@ const Deleting = (): ReactNode => {
 
 const Screens = (): ReactNode => {
   const layout = useLayout();
+  const base = useRouteBelowViewer();
+  const [query, setQuery] = useAtom(useApp().query);
+  const searches = base.screen === "search" || base.screen === "match";
 
-  return layout === "phone" ? <Phone /> : <Desktop layout={layout} />;
+  const endSearch = useAtomSet(useApp().endSearch);
+  const { places, search } = useAtomValue(useApp().contents);
+
+  useLayoutEffect(() => {
+    if (searches || query === "") {
+      return;
+    }
+
+    if (base.id === null) {
+      setQuery("");
+    } else {
+      endSearch(null);
+    }
+  }, [base.id, endSearch, query, searches, setQuery]);
+
+  const matchGone =
+    base.screen === "match" &&
+    base.id === null &&
+    !search.pending &&
+    !places.some(isTarget(base.target));
+
+  useEffect(() => {
+    if (matchGone) {
+      goBack();
+    }
+  }, [matchGone]);
+
+  return layout === "phone" ? (
+    <Phone base={base} />
+  ) : (
+    <Desktop layout={layout} />
+  );
 };
 
 export const Page = ({ app }: { readonly app: App }): ReactNode => (

@@ -71,6 +71,7 @@ export const settingsFor = (
         ConfigProvider.fromEnv({
           env: {
             CARRYALL_DATA: data,
+            CARRYALL_DEVICE_KINDS: '{"pixel-9":"phone"}',
             CARRYALL_DEVICE_NAMES: '{"pixel-9":"Pixel 9"}',
             CARRYALL_MIN_FREE_BYTES: "0",
             CARRYALL_SELF: "sietch",

@@ -1,10 +1,13 @@
-import { Match, SearchHit } from "@carryall/contracts/domain";
-import type { ItemId } from "@carryall/contracts/domain";
+import { FoundText, Match, SearchHit } from "@carryall/contracts/domain";
+import type { ItemId, Sha256 } from "@carryall/contracts/domain";
+import { NotFound } from "@carryall/contracts/errors";
 import { Array, Context, Effect, Layer } from "effect";
 import { SqlClient } from "effect/sql";
 
-import { boxAround, withoutMarks } from "./passage.ts";
+import { Blobs } from "../blobs.ts";
+import { boxAround, originalRange, withoutMarks } from "./passage.ts";
 import type { Passage } from "./passage.ts";
+import { readableText } from "./reading.ts";
 
 interface VersionName {
   readonly itemId: ItemId;
@@ -16,6 +19,10 @@ interface VersionName {
 const mostWords = 32;
 
 const excerptLength = 80;
+
+const longestHit = 1000;
+
+const shownAround = 100_000;
 
 const letter = String.raw`[\p{L}\p{M}\p{N}]`;
 
@@ -36,6 +43,14 @@ const patternOf = (word: string) =>
   Array.fromIterable(word)
     .map((character) => String.raw`${character}\p{M}*`)
     .join("");
+
+const passagePatterns = (words: readonly string[]): readonly RegExp[] => {
+  const patterns = words.map(patternOf);
+
+  return [patterns.join(gap), ...patterns].map(
+    (pattern) => new RegExp(`${wordStart}${pattern}`, "iu")
+  );
+};
 
 const tidy = (text: string) => text.replaceAll(/\s+/gu, " ").normalize("NFC");
 
@@ -102,6 +117,7 @@ const matchPassage = (
 };
 
 const make = Effect.gen(function* make() {
+  const blobs = yield* Blobs;
   const sql = yield* SqlClient.SqlClient;
 
   const findPassages = Effect.fnUntraced(function* findPassages(
@@ -149,9 +165,7 @@ const make = Effect.gen(function* make() {
       (pattern) => new RegExp(`${partStart}${pattern}`, "iu")
     );
 
-    const inPassages = [patterns.join(gap), ...patterns].map(
-      (pattern) => new RegExp(`${wordStart}${pattern}`, "iu")
-    );
+    const inPassages = passagePatterns(words);
 
     const passages = yield* findPassages(new Set(words));
 
@@ -193,7 +207,51 @@ const make = Effect.gen(function* make() {
     return [...hits.values()];
   }, Effect.orDie);
 
-  return { find };
+  const foundText = Effect.fn("Search.foundText")(function* foundText(
+    id: ItemId,
+    number: number,
+    query: string
+  ) {
+    const words = wordsOf(query);
+
+    const [passage] = yield* sql<
+      Pick<Passage, "text"> & { readonly sha256: Sha256 }
+    >`SELECT text, versions.sha256
+      FROM passages JOIN versions ON versions.sha256 = passages.sha256
+      WHERE itemId = ${id} AND number = ${number} AND source = 'text'
+      LIMIT 1`.pipe(Effect.orDie);
+
+    if (passage !== undefined && words.length > 0) {
+      const { text } = passage;
+
+      for (const pattern of passagePatterns(words)) {
+        const found = pattern.exec(text);
+
+        if (found !== null) {
+          const original = yield* readableText(blobs.blobPath(passage.sha256));
+
+          const { end, start } = originalRange(original, {
+            end: found.index + Math.min(found[0].length, longestHit),
+            start: found.index,
+          });
+
+          const from = Math.max(0, start - shownAround);
+          const to = end + shownAround;
+
+          return new FoundText({
+            after: original.slice(end, to),
+            before: original.slice(from, start),
+            hit: original.slice(start, end),
+            partial: from > 0 || to < original.length,
+          });
+        }
+      }
+    }
+
+    return yield* new NotFound({ what: "version" });
+  });
+
+  return { find, foundText };
 });
 
 export class Search extends Context.Service<

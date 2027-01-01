@@ -68,6 +68,7 @@ describe("folders", () => {
           "ALTER TABLE versions DROP COLUMN folder",
           "ALTER TABLE uploads DROP COLUMN folder",
           "ALTER TABLE uploads DROP COLUMN result",
+          "ALTER TABLE blobs DROP COLUMN seconds",
           "DELETE FROM effect_sql_migrations WHERE migration_id >= 4",
         ]) {
           database.run(statement);

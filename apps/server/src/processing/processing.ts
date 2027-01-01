@@ -14,6 +14,7 @@ import { SqlClient } from "effect/sql";
 
 import { Blobs } from "../blobs.ts";
 import { Settings } from "../settings.ts";
+import { contentsFile, listContents, readContents } from "./archive.ts";
 import { pageFile, renderPage, thumbnailFile } from "./pictures.ts";
 import { queueSteps, steps } from "./steps.ts";
 
@@ -175,7 +176,33 @@ const make = Effect.gen(function* make() {
     );
   });
 
-  return { page, thumbnail, wake: added.open };
+  const contents = Effect.fn("Processing.contents")(function* contents(
+    sha256: string
+  ) {
+    const blob = blobOf(sha256);
+    const listing = existing(path.join(blob.folder, contentsFile), "contents");
+
+    const list = fs.exists(path.join(blob.folder, contentsFile)).pipe(
+      Effect.flatMap((exists) => (exists ? Effect.void : listContents(blob))),
+      Effect.catchCause((cause) =>
+        Effect.logWarning(`No contents of ${sha256}`, cause)
+      ),
+      Effect.andThen(removeUnused(sha256)),
+      Effect.orDie,
+      Effect.provideContext(tools),
+      rendering.withPermits(1)
+    );
+
+    const file = yield* listing.pipe(
+      Effect.catchTag("NotFound", () => list.pipe(Effect.andThen(listing)))
+    );
+
+    return yield* fs
+      .readFileString(file)
+      .pipe(Effect.flatMap(readContents), Effect.orDie);
+  });
+
+  return { contents, page, thumbnail, wake: added.open };
 });
 
 export class Processing extends Context.Service<

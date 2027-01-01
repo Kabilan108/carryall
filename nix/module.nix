@@ -45,6 +45,20 @@ in
       default = { };
       description = "Readable names for Tailscale devices.";
     };
+
+    deviceKinds = lib.mkOption {
+      type = lib.types.attrsOf (
+        lib.types.enum [
+          "desktop"
+          "laptop"
+          "phone"
+          "server"
+          "tablet"
+        ]
+      );
+      default = { };
+      description = "What each Tailscale device is, which picks its icon on the page.";
+    };
   };
 
   config = lib.mkIf cfg.enable {
@@ -74,6 +88,7 @@ in
       ];
       environment = {
         CARRYALL_DATA = cfg.dataDir;
+        CARRYALL_DEVICE_KINDS = builtins.toJSON cfg.deviceKinds;
         CARRYALL_DEVICE_NAMES = builtins.toJSON cfg.deviceNames;
         CARRYALL_HOSTS = lib.concatStringsSep "," cfg.hosts;
         CARRYALL_PORT = toString cfg.port;

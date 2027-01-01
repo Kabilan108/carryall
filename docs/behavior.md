@@ -53,6 +53,7 @@ Bodies are streamed. Nothing holds a whole file in memory.
 - The caller's address is the socket address. When the socket is loopback and `X-Forwarded-For` is present, it is the last address in that header, because Tailscale's proxy sits there.
 - The server asks Tailscale's local API (`/localapi/v0/whois?addr=<ip>:1` on `/var/run/tailscale/tailscaled.sock`) for the device, and caches answers for five minutes. A loopback caller without the header is this machine, `CARRYALL_SELF`.
 - `CARRYALL_DEVICE_NAMES` is a JSON object from Tailscale name to readable name. Unlisted devices use their Tailscale name.
+- `CARRYALL_DEVICE_KINDS` is a JSON object from Tailscale name to `desktop`, `laptop`, `phone`, `server` or `tablet`. It picks the icon on the page. Unlisted devices get a plain one.
 - An address Tailscale doesn't know is refused with 403 on every route.
 - `addedBy` comes from the client and is only a label.
 
@@ -67,9 +68,21 @@ Bodies are streamed. Nothing holds a whole file in memory.
 
 - Every word of `q` must match, by prefix, somewhere in the file's text (text files, PDFs, text in images), or all of them in its name. Results are newest first, one hit per item, using its newest version that matches.
 - Matches say where: `page` for PDFs, and `box` (fractions of the page or image, 0 to 1) for PDFs and images. A PDF has a match for each page with any of the words, starting with the page that has the most of them.
+- `/api/items/<id>/versions/<number>/text?q=` returns a text file around its first match, 100,000 characters each way, so a client never looks for the match itself.
 - A background worker processes each new blob once: thumbnail, page count, text. Failure marks the step and never affects the file. Tools run as child processes with a time limit. Work left over from a restart continues.
 - Limits: text files up to 5 MB, text from the first 200 pages of a PDF, images up to 60 megapixels.
 - Steps are a list, so another one such as tagging can be added later and run over old files. Do not build tagging now.
+
+## Page
+
+- Nothing is selected until the user picks a file. Picking it again, Escape, Close or clicking an empty part of the page clears it. Clicking another file shows that one instead.
+- A wide window shows a picked file in a panel over the right of the list. Opening or closing it never moves the list. A phone shows it in a drawer: pull it up for details, down to put it away.
+- Wide windows switch between gallery and list, and remember the choice in that browser.
+- Folders show as folders, without `.tar.zst`. Downloading one from the page still gives the archive.
+- Opening a search result goes to the match and marks it, in text files as well as images and PDFs. A long text file shows only the part around the match.
+
+- A folder shows what is at its top level. `/api/items/<id>/versions/<number>/contents` has the list, and also works for zip and tar archives. An archive holding one folder lists what is in that folder.
+- Recordings and videos say how long they are.
 
 ## Command line
 

@@ -15,7 +15,12 @@ import { sizeOf, start } from "./harness.ts";
 
 const line = [{ text: "relay timeout", x: 100, y: 400 }];
 
-const nothing = { pages: "none", text: "done", thumbnail: "none" };
+const nothing = {
+  length: "none",
+  pages: "none",
+  text: "done",
+  thumbnail: "none",
+};
 
 describe("steps", { timeout: 60_000 }, () => {
   it.effect("draw pictures of PDFs, photos and videos", () =>
@@ -45,6 +50,7 @@ describe("steps", { timeout: 60_000 }, () => {
       );
 
       assert.deepStrictEqual(yield* settled(document), {
+        length: "none",
         pages: "done",
         text: "done",
         thumbnail: "done",
@@ -93,11 +99,49 @@ describe("steps", { timeout: 60_000 }, () => {
     }).pipe(Effect.provide(TestPlatform))
   );
 
+  it.effect("measure recordings and videos", () =>
+    Effect.gen(function* test() {
+      const { add, settled, sql } = yield* start(yield* temporaryFolder);
+
+      for (const extension of ["m4a", "mp3", "ogg", "wav", "flac", "aac"]) {
+        const sound = yield* made(extension, "ffmpeg", (file) => [
+          "-f",
+          "lavfi",
+          "-i",
+          "sine=duration=3",
+          file,
+        ]);
+
+        const outcome = yield* settled(yield* add(sound));
+        assert.strictEqual(outcome.length, "done", extension);
+        assert.strictEqual(outcome.thumbnail, "none", extension);
+      }
+
+      const lengths = yield* sql`SELECT seconds FROM blobs`;
+
+      assert.deepStrictEqual(
+        lengths.map(({ seconds }) => seconds),
+        [3, 3, 3, 3, 3, 3]
+      );
+
+      const text = yield* settled(yield* add("ID3,Name,First"));
+      assert.strictEqual(text.length, "none");
+      assert.strictEqual((yield* sql`SELECT 1 FROM passages`).length, 1);
+    }).pipe(Effect.provide(TestPlatform))
+  );
+
   it.effect("record broken files as failed", () =>
     Effect.gen(function* test() {
       const { add, settled, stepsOf } = yield* start(yield* temporaryFolder);
       const whole = pdf([line, line, line]);
-      const failed = { pages: "failed", text: "failed", thumbnail: "failed" };
+
+      const failed = {
+        length: "none",
+        pages: "failed",
+        text: "failed",
+        thumbnail: "failed",
+      };
+
       const locked = yield* add(lockedPdf);
       const truncated = yield* add(whole.subarray(0, 400));
 

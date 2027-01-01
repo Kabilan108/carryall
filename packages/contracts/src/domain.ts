@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import { Effect, Schema } from "effect";
 
 export const ItemId = Schema.String.pipe(Schema.brand("ItemId"));
 
@@ -47,6 +47,9 @@ export class Version extends Schema.Class<Version>("Version")({
   expiresAt: Schema.NullOr(EpochMillis),
   thumbnail: Processing,
   pageCount: Schema.NullOr(Schema.Int),
+  seconds: Schema.NullOr(Schema.Int).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(null))
+  ),
 }) {}
 
 export class Item extends Schema.Class<Item>("Item")({
@@ -83,6 +86,28 @@ export class SearchHit extends Schema.Class<SearchHit>("SearchHit")({
   matches: Schema.NonEmptyArray(Match),
 }) {}
 
+export const ArchiveEntry = Schema.Struct({
+  name: Schema.String,
+  folder: Schema.Boolean,
+  size: Schema.Int,
+});
+
+export type ArchiveEntry = typeof ArchiveEntry.Type;
+
+export class ArchiveContents extends Schema.Class<ArchiveContents>(
+  "ArchiveContents"
+)({
+  entries: Schema.Array(ArchiveEntry),
+  total: Schema.Int,
+}) {}
+
+export class FoundText extends Schema.Class<FoundText>("FoundText")({
+  before: Schema.String,
+  hit: Schema.String,
+  after: Schema.String,
+  partial: Schema.Boolean,
+}) {}
+
 export const UploadTarget = Schema.Union([
   Schema.TaggedStruct("NewItem", {}),
   Schema.TaggedStruct("Item", { id: ItemId }),
@@ -107,9 +132,22 @@ export class Uploaded extends Schema.Class<Uploaded>("Uploaded")({
   ),
 }) {}
 
+export const DeviceKind = Schema.Literals([
+  "desktop",
+  "laptop",
+  "phone",
+  "server",
+  "tablet",
+]);
+
+export type DeviceKind = typeof DeviceKind.Type;
+
 export class Status extends Schema.Class<Status>("Status")({
   version: Schema.String,
   device: Schema.String,
+  deviceKinds: Schema.Record(Schema.String, DeviceKind).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed({}))
+  ),
   freeBytes: Schema.Int,
   acceptingUploads: Schema.Boolean,
 }) {}

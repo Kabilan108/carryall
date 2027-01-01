@@ -41,7 +41,7 @@ export const start = Effect.fnUntraced(function* start(data: string) {
   const sql = Context.get(services, SqlClient.SqlClient);
   const blobs = Context.get(services, Blobs);
   const processing = Context.get(services, Processing);
-  const { find } = Context.get(services, Search);
+  const { find, foundText } = Context.get(services, Search);
   let added = 0;
 
   const add = Effect.fnUntraced(function* add(
@@ -101,7 +101,7 @@ export const start = Effect.fnUntraced(function* start(data: string) {
     const rows = yield* eventually(
       stepsOf(sha256),
       (found) =>
-        found.length === 3 &&
+        found.length === 4 &&
         found.every(({ state }) => state !== "started" && state !== "waiting")
     );
 
@@ -110,7 +110,17 @@ export const start = Effect.fnUntraced(function* start(data: string) {
 
   const folderOf = (sha256: string) => `${data}/derived/${sha256}`;
 
-  return { add, find, folderOf, processing, settled, sql, stepsOf };
+  return {
+    add,
+    blobs,
+    find,
+    foundText,
+    folderOf,
+    processing,
+    settled,
+    sql,
+    stepsOf,
+  };
 });
 
 export const sizeOf = (file: string) =>

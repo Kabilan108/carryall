@@ -6,6 +6,11 @@ export const addStepClaims = Effect.gen(function* addStepClaims() {
   yield* sql`ALTER TABLE steps ADD COLUMN claim TEXT`;
 });
 
+export const addLengths = Effect.gen(function* addLengths() {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE blobs ADD COLUMN seconds INTEGER`;
+});
+
 export const createProcessingTables = Effect.gen(
   function* createProcessingTables() {
     const sql = yield* SqlClient.SqlClient;
