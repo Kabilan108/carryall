@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.PowerManager
 import com.facebook.react.ReactApplication
 import com.facebook.react.bridge.Arguments
+import com.facebook.react.interfaces.TaskInterface
 import com.facebook.react.jstasks.HeadlessJsTaskConfig
 import com.facebook.react.jstasks.HeadlessJsTaskContext
 import com.facebook.react.jstasks.HeadlessJsTaskEventListener
@@ -25,7 +26,27 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
+
+internal suspend fun TaskInterface<Void>.awaitStartup() {
+  runInterruptible(Dispatchers.IO) {
+    check(waitForCompletion(60, TimeUnit.SECONDS) && isCompleted() && !isCancelled())
+    getError()?.let { throw it }
+  }
+}
+
+private inline fun startIfAllowed(start: () -> Unit): Boolean {
+  try {
+    start()
+    return true
+  } catch (denied: IllegalStateException) {
+    if (Build.VERSION.SDK_INT < 31 || denied !is android.app.ForegroundServiceStartNotAllowedException) {
+      throw denied
+    }
+    return false
+  }
+}
 
 class UploadService : Service() {
   private val scope = CoroutineScope(Dispatchers.Main)
@@ -48,16 +69,14 @@ class UploadService : Service() {
       )
     }
     val initial = notification(null, 0)
-    try {
+    val started = startIfAllowed {
       if (Build.VERSION.SDK_INT >= 29) {
         startForeground(NOTIFICATION, initial, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
       } else {
         startForeground(NOTIFICATION, initial)
       }
-    } catch (denied: IllegalStateException) {
-      if (Build.VERSION.SDK_INT < 31 || denied !is android.app.ForegroundServiceStartNotAllowedException) {
-        throw denied
-      }
+    }
+    if (!started) {
       scope.cancel()
       stopSelf()
       return
@@ -90,14 +109,14 @@ class UploadService : Service() {
             stopSelfResult(start)
             return@launch
           }
-          if (!withContext(Dispatchers.IO) { store.claim(row.id) }) continue
+          if (!withContext(Dispatchers.IO) { store.claim(row) }) continue
           current = row
           notifications.notify(NOTIFICATION, notification(row, 0))
           try {
-            runTask(store, row.id)
+            runTask(store, row)
           } catch (error: Exception) {
             if (!isActive) throw error
-            withContext(Dispatchers.IO) { store.fail(row.id, "Could not start the upload. Try again.") }
+            withContext(Dispatchers.IO) { store.fail(row, "Could not start the upload. Try again.") }
           } finally {
             current = null
           }
@@ -107,17 +126,13 @@ class UploadService : Service() {
     return START_STICKY
   }
 
-  private suspend fun runTask(store: TransferStore, id: String) {
+  private suspend fun runTask(store: TransferStore, row: Upload) {
+    val id = row.id
     val host = checkNotNull((application as ReactApplication).reactHost)
-    if (host.currentReactContext == null) {
-      val startup = host.start()
-      withContext(Dispatchers.IO) {
-        check(startup.waitForCompletion(60, TimeUnit.SECONDS))
-        startup.getError()?.let { throw it }
-      }
-    }
+    host.start().awaitStartup()
     if (!withContext(Dispatchers.IO) { store.sending(id) }) return
-    val tasks = HeadlessJsTaskContext.getInstance(checkNotNull(host.currentReactContext))
+    val context = checkNotNull(host.currentReactContext)
+    val tasks = HeadlessJsTaskContext.getInstance(context)
     val config = HeadlessJsTaskConfig(
       "CarryallUpload", Arguments.createMap().apply { putString("id", id) }, 0, true
     )
@@ -126,12 +141,13 @@ class UploadService : Service() {
       override fun onHeadlessJsTaskStart(taskId: Int) = Unit
       override fun onHeadlessJsTaskFinish(taskId: Int) {
         if (taskId == task) {
-          scope.launch(Dispatchers.IO) { store.fail(id, "Upload interrupted. Try again.") }
+          scope.launch(Dispatchers.IO) { store.fail(row, "Upload interrupted. Try again.") }
         }
       }
     }
     tasks.addTaskEventListener(listener)
     try {
+      check(context.hasActiveReactInstance())
       listener.task = tasks.startTask(config)
       withContext(Dispatchers.IO) { store.changes.first { !store.sending(id) } }
     } finally {
@@ -140,7 +156,9 @@ class UploadService : Service() {
   }
 
   override fun onTimeout(startId: Int, fgsType: Int) {
-    current?.let { TransferStore.get(applicationContext).fail(it.id, "Android paused this upload. Try again.") }
+    val timedOut = current
+    scope.cancel()
+    timedOut?.let { TransferStore.get(applicationContext).fail(it, "Android paused this upload. Try again.") }
     stopSelf()
   }
 
@@ -175,8 +193,11 @@ class UploadService : Service() {
 
     fun start(context: Context) {
       val intent = Intent(context, UploadService::class.java)
-      if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(intent)
-      else context.startService(intent)
+      if (Build.VERSION.SDK_INT >= 26) {
+        startIfAllowed { context.startForegroundService(intent) }
+      } else {
+        context.startService(intent)
+      }
     }
   }
 }

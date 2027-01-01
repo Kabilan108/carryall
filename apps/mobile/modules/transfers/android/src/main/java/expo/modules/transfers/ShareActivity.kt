@@ -14,6 +14,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 
 internal fun Context.document(uri: Uri): Source {
   require(uri.scheme == "content" && !uri.authority.isNullOrBlank()) { "Choose a content URI" }
@@ -21,21 +22,22 @@ internal fun Context.document(uri: Uri): Source {
   require(packageManager.resolveContentProvider(authority, 0)?.applicationInfo?.uid != applicationInfo.uid) {
     "Cannot import a private Carryall URI"
   }
-  val name = contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
-    ?.use { cursor ->
+  val name = runCatching {
+    contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
       val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
       if (index >= 0 && cursor.moveToFirst()) cursor.getString(index) else null
     }
-  return Source.file(name, contentResolver.getType(uri)) {
+  }.getOrNull()
+  val type = runCatching { contentResolver.getType(uri) }.getOrNull()
+  return Source.file(name, type) {
     contentResolver.openInputStream(uri) ?: throw IOException("Could not open shared file")
   }
 }
 
-private fun Context.sources(intent: Intent): List<Source> {
+internal fun Context.sources(intent: Intent): List<Source> {
   require(intent.action == Intent.ACTION_SEND || intent.action == Intent.ACTION_SEND_MULTIPLE)
   val streams = when (val extra = intent.extras?.get(Intent.EXTRA_STREAM)) {
-    null -> intent.clipData?.let { clip -> List(clip.itemCount) { clip.getItemAt(it).uri } }
-      .orEmpty().filterNotNull()
+    null -> emptyList()
     is Uri -> listOf(extra)
     is List<*> -> extra.map { requireNotNull(it as? Uri) }
     else -> error("Invalid share")
@@ -47,14 +49,23 @@ private fun Context.sources(intent: Intent): List<Source> {
   }
   intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.let { return listOf(Source.text(it.toString())) }
   val clip = requireNotNull(intent.clipData)
+  val uris = List(clip.itemCount) { clip.getItemAt(it).uri }.filterNotNull()
+  if (uris.isNotEmpty()) return uris.map { document(it) }
   return List(clip.itemCount) { Source.text(requireNotNull(clip.getItemAt(it).text).toString()) }
 }
 
 class ShareActivity : Activity() {
   private val scope = CoroutineScope(Dispatchers.Main)
   private class Import(context: Context, intent: Intent) {
+    private val staging = Staging()
     val result = CoroutineScope(Dispatchers.IO).async {
-      runCatching { TransferStore.get(context).stage(context.sources(intent)) }
+      runCatching {
+        runInterruptible { TransferStore.get(context).stage(context.sources(intent), staging) }
+      }
+    }
+
+    fun cancel() {
+      if (staging.cancel()) result.cancel()
     }
   }
 
@@ -89,8 +100,15 @@ class ShareActivity : Activity() {
     }
   }
 
+  override fun finish() {
+    scope.cancel()
+    pending?.cancel()
+    super.finish()
+  }
+
   override fun onDestroy() {
     scope.cancel()
+    if (!isChangingConfigurations) pending?.cancel()
     super.onDestroy()
   }
 }

@@ -14,12 +14,13 @@ import okhttp3.Call
 
 internal class InsufficientSpace(cause: Throwable) : IOException("Not enough space on this device", cause)
 
-internal data class Upload(val id: String, val fileName: String, val size: Long)
+internal class Upload(val id: String, val fileName: String, val size: Long)
 internal data class Progress(val id: String, val sent: Long)
 
 internal class TransferStore(root: File) : AutoCloseable {
   private val files = File(root, "sources").apply { mkdirs() }
   private val db = SQLiteDatabase.openOrCreateDatabase(File(root, "queue.db"), null)
+  private var attempt: Upload? = null
   private var patch: Pair<String, Call>? = null
   val changes = MutableStateFlow(0L)
   val progress = MutableStateFlow<Progress?>(null)
@@ -39,15 +40,14 @@ internal class TransferStore(root: File) : AutoCloseable {
     files.listFiles()?.filterNot { it.name in ids }?.forEach { it.delete() }
   }
 
-  fun stage(sources: List<Source>) {
+  fun stage(sources: List<Source>, staging: Staging = Staging()) {
     require(sources.isNotEmpty()) { "No files to share" }
     val batch = UUID.randomUUID().toString()
-    val staged = mutableListOf<File>()
     try {
       val rows = sources.map { source ->
         val file = File(files, UUID.randomUUID().toString())
-        staged.add(file)
-        val hash = source.stage(file)
+        staging.track(file)
+        val hash = source.stage(file, staging)
         ContentValues().apply {
           put("id", file.name)
           put("batch", batch)
@@ -63,6 +63,7 @@ internal class TransferStore(root: File) : AutoCloseable {
         db.beginTransaction()
         try {
           for (row in rows) db.insertOrThrow("transfers", null, row)
+          staging.beginCommit()
           db.setTransactionSuccessful()
         } finally {
           db.endTransaction()
@@ -70,7 +71,7 @@ internal class TransferStore(root: File) : AutoCloseable {
         changes.value++
       }
     } catch (error: Exception) {
-      staged.forEach { it.delete() }
+      staging.discard()
       val full = generateSequence<Throwable>(error) { it.cause }.any {
         it is SQLiteFullException || it is ErrnoException && it.errno == OsConstants.ENOSPC ||
           it.message?.contains("ENOSPC") == true
@@ -127,10 +128,13 @@ internal class TransferStore(root: File) : AutoCloseable {
     }
 
   @Synchronized
-  fun claim(id: String): Boolean {
+  fun claim(row: Upload): Boolean {
     val changed = db.update("transfers", ContentValues().apply { put("state", "sending") },
-      "id = ? AND state IN ('queued', 'sending')", arrayOf(id))
-    if (changed > 0) changes.value++
+      "id = ? AND state IN ('queued', 'sending')", arrayOf(row.id))
+    if (changed > 0) {
+      attempt = row
+      changes.value++
+    }
     return changed > 0
   }
 
@@ -167,6 +171,11 @@ internal class TransferStore(root: File) : AutoCloseable {
   }
 
   @Synchronized
+  fun fail(row: Upload, problem: String) {
+    if (attempt === row) fail(row.id, problem)
+  }
+
+  @Synchronized
   fun fail(id: String, problem: String) {
     if (db.update("transfers", ContentValues().apply {
         put("state", "failed")
@@ -185,6 +194,7 @@ internal class TransferStore(root: File) : AutoCloseable {
   }
 
   private fun stop(id: String) {
+    if (attempt?.id == id) attempt = null
     if (patch?.first == id) {
       patch?.second?.cancel()
       patch = null

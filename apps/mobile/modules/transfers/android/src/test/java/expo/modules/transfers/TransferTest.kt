@@ -3,10 +3,14 @@ package expo.modules.transfers
 import java.io.InputStream
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
+import kotlinx.coroutines.CancellationException
 import okio.Buffer
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -41,6 +45,50 @@ class TransferTest {
     assertEquals("application/octet-stream", source.mediaType)
     assertEquals("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
       source.stage(folder.newFile()))
+  }
+
+  @Test fun normalizesAndTruncatesAtUtf8Boundaries() {
+    fun name(raw: String) = Source.file(raw, null) { error("Unexpected read") }.fileName
+    assertEquals("é_👋_x_", name("e\u0301\uD800👋\uDC00x\u0000"))
+    assertEquals("é".repeat(127) + "a", name("e\u0301".repeat(127) + "ab"))
+    assertEquals("界".repeat(85), name("界".repeat(86)))
+    assertEquals("a".repeat(251) + "👋", name("a".repeat(251) + "👋z"))
+    assertEquals("a".repeat(252), name("a".repeat(252) + "👋"))
+  }
+
+  @Test fun cancellingUnlinksTheBatchAndClosesABlockedStream() {
+    val staging = Staging()
+    val first = folder.newFile()
+    val partial = folder.newFile()
+    staging.track(first)
+    staging.track(partial)
+    val reading = CountDownLatch(1)
+    val closed = CountDownLatch(1)
+    val blocked = Source.file("slow", null) {
+      object : InputStream() {
+        var firstRead = true
+        override fun read(): Int = error("Expected buffered reads")
+        override fun read(bytes: ByteArray, offset: Int, length: Int): Int {
+          if (firstRead) {
+            firstRead = false
+            return 1
+          }
+          reading.countDown()
+          assertTrue(closed.await(5, TimeUnit.SECONDS))
+          return -1
+        }
+        override fun close() = closed.countDown()
+      }
+    }
+    val worker = thread {
+      assertTrue(reading.await(5, TimeUnit.SECONDS))
+      staging.cancel()
+    }
+    assertThrows(CancellationException::class.java) { blocked.stage(partial, staging) }
+    worker.join()
+    assertFalse(first.exists())
+    assertFalse(partial.exists())
+    assertThrows(CancellationException::class.java) { staging.beginCommit() }
   }
 
   @Test fun streamsWithoutDependingOnProviderLength() {
