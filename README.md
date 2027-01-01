@@ -15,15 +15,24 @@ bun install
 bun run check
 ```
 
-To run it, build the page, then start the server:
+To run it:
 
 ```sh
-(cd apps/web && bunx vite build)
-CARRYALL_DATA=/tmp/carryall CARRYALL_SELF=laptop CARRYALL_WEB_DIR=$PWD/apps/web/dist bun apps/server/src/main.ts
-CARRYALL_URL=http://127.0.0.1:8347 bun apps/cli/src/main.ts put README.md
+bun run dev
 ```
 
-While changing the page, `cd apps/web && bunx vite` sends API calls to that server.
+This starts the server and the page together and prints their address. It is the machine's Tailscale address, so a phone on the same tailnet can open it too. Without Tailscale it is `127.0.0.1`. Saving a file updates the page or restarts the server.
+
+The first run fills it with about 40 sample files from the past weeks. They are normal files: change or delete anything. `bun run dev --fresh` deletes everything and makes new samples, and `bun run dev --fresh --empty` starts with nothing.
+
+Each checkout has its own port and keeps its data in `.data`, so several worktrees can run at once:
+
+```sh
+git worktree add -b my-change ../carryall-my-change
+cd ../carryall-my-change && direnv allow && bun install && bun run dev
+```
+
+T3 Code does the setup itself when it makes a worktree (`t3.json`).
 
 ## Install it
 

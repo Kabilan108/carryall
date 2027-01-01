@@ -22,3 +22,13 @@ There are no barrel files. Import `@carryall/client/api`, not `@carryall/client`
 ## Commands
 
 Run through the dev shell: `direnv exec . bun run check` (typecheck, lint, test), or `typecheck`, `lint`, `test`, `fix` alone.
+
+## Try it in a worktree
+
+Use a worktree for each change. T3 Code sets up the ones it makes. In any other, run `direnv allow && direnv exec . bun install` first.
+
+- `direnv exec . bun run dev` runs this checkout's server and page with sample files and prints the address. Running it again prints the address of the one already running.
+- It stays in the foreground. Run it in the background or in tmux, and stop it when you're done.
+- Use it for browser checks and for `carry`: `CARRYALL_URL=<address> bun apps/cli/src/main.ts <command>`. Never test against the installed Carryall.
+- The data in `.data` is throwaway. `--fresh` starts over, for example after changing a migration or once samples have expired.
+- When a feature needs a kind of file the samples lack, add it to `apps/server/dev/samples.ts`. Keep names and contents made up.
