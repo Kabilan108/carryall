@@ -30,15 +30,21 @@ class DownloadProvider : FileProvider() {
 
 internal fun DownloadRequest.outgoing(context: Context, file: File): Intent {
   require(mode == "share" || (mode == "open" && !isPackage))
-  val uri = FileProvider.getUriForFile(context, "${context.packageName}.downloads", file)
+  val uri = context.outgoingUri(file)
   val intent = if (mode == "share") {
     Intent(Intent.ACTION_SEND).setType(mediaType).putExtra(Intent.EXTRA_STREAM, uri)
   } else {
     Intent(Intent.ACTION_VIEW).setDataAndType(uri, mediaType)
   }
-  intent.clipData = ClipData.newRawUri(fileName, uri)
-  intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-  return intent
+  return intent.grantRead(fileName, uri)
+}
+
+internal fun Context.outgoingUri(file: File): Uri =
+  FileProvider.getUriForFile(this, "$packageName.downloads", file)
+
+internal fun Intent.grantRead(label: String, uri: Uri): Intent {
+  clipData = ClipData.newRawUri(label, uri)
+  return addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
 }
 
 internal suspend fun DownloadRequest.pickDocument(

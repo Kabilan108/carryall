@@ -87,6 +87,29 @@ class DownloadTest {
     assertTrue(base.copy(mediaType = "application/vnd.android.package-archive").isPackage)
   }
 
+  @Test fun acceptsAVersionCodeOnlyForPackageUpdates() {
+    val path = base.path.substringBeforeLast('/') + "/carryall-12.apk"
+    val update = base.copy(mode = "update", path = path, fileName = "carryall-12.apk", versionCode = 12.0)
+    assertEquals(update.origin + path, update.url().toString())
+    update.copy(versionCode = Int.MAX_VALUE.toDouble()).url()
+    val codes = listOf(null, 0.0, -1.0, 1.5, Int.MAX_VALUE + 1.0, Double.NaN, Double.POSITIVE_INFINITY)
+    val bad = codes.map { update.copy(versionCode = it) } +
+      listOf("save", "open", "share").map { update.copy(mode = it) } +
+      base.copy(mode = "update", versionCode = 12.0)
+    for (request in bad) {
+      assertThrows(IllegalArgumentException::class.java) { Download(request) }
+    }
+  }
+
+  @Test fun discardsPackagesThatCannotBeHandedOff() {
+    for (failure in listOf(InvalidPackage(), NeedsPermission())) {
+      assertThrows(failure.javaClass) {
+        serve("200 OK\r\nContent-Length: 3\r\n\r\nabc") { throw failure }
+      }
+      assertFalse(folder.root.walk().any { it.isFile })
+    }
+  }
+
   @Test fun verifiesBeforeExposingAndRetainsOnlyFilesInUseByOtherApps() {
     val progress = mutableListOf<Long>()
     val ok = "200 OK\r\nContent-Length: 3\r\n\r\nabc"
