@@ -374,7 +374,7 @@ export const Phone = ({ base }: { readonly base: Route }): ReactNode => {
     <div className="relative flex h-dvh flex-col overflow-hidden pt-[env(safe-area-inset-top)] text-[15px]/[21px] [--peek:calc(144px+max(16px,env(safe-area-inset-bottom)))]">
       <div className="relative min-h-0 flex-1" hidden={!showsHome} inert={open}>
         <main
-          className={`scroll-hidden relative h-full overflow-y-auto px-4 ${peeking ? "pb-[88px]" : ""}`}
+          className="scroll-hidden relative h-full overflow-y-auto px-4 pb-[88px]"
           ref={home}
         >
           <Home onAdd={chooseFiles} />

@@ -327,7 +327,7 @@ export const Desktop = ({
     scroller.current
       ?.querySelector('[aria-pressed="true"]')
       ?.scrollIntoView({ behavior: "instant", block: "nearest" });
-  }, [listStyle, open]);
+  }, [listStyle]);
 
   const deselect = () => {
     clearSelection({ id: null, version: null });
@@ -388,16 +388,12 @@ export const Desktop = ({
     />
   );
 
-  const sideWidth = wide ? "368px" : "324px";
   const columns = `${wide ? "168px" : "124px"} minmax(0,1fr)`;
 
   return (
     <div
       className="grid h-dvh grid-rows-[64px_minmax(0,1fr)]"
-      style={{
-        gridTemplateColumns:
-          open && !drawer ? `${columns} ${sideWidth}` : columns,
-      }}
+      style={{ gridTemplateColumns: columns }}
     >
       <header
         className="border-line col-span-full grid items-center border-b"
@@ -434,7 +430,7 @@ export const Desktop = ({
         }}
         scroller={scroller}
       />
-      <main className="grid min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[56px_minmax(0,1fr)]">
+      <main className="relative grid min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[56px_minmax(0,1fr)]">
         <FilterBar listStyle={listStyle} onListStyle={setListStyle} />
         <div
           className="scroll-thin @container relative overflow-y-auto px-6 motion-safe:scroll-smooth max-[1280px]:px-4"
@@ -461,24 +457,24 @@ export const Desktop = ({
           </Waiting>
           {shown.groups.length > 1 && <div className="h-[calc(100%-160px)]" />}
         </div>
-      </main>
-      {open && !drawer && (
-        <aside
-          aria-label="Selected file"
-          className={`border-line border-l ${sideBox}`}
-        >
-          <button
-            aria-label="Close"
-            className={`-mt-2 -mr-3 mb-1 ml-auto ${iconButton}`}
-            onClick={deselect}
-            title="Close"
-            type="button"
+        {open && !drawer && (
+          <aside
+            aria-label="Selected file"
+            className={`border-line absolute top-14 right-0 bottom-0 z-10 border-l shadow-[-16px_0_32px_#0006] ${wide ? "w-[368px]" : "w-[324px]"} ${sideBox}`}
           >
-            <X aria-hidden className="size-5" />
-          </button>
-          {side}
-        </aside>
-      )}
+            <button
+              aria-label="Close"
+              className={`-mt-2 -mr-3 mb-1 ml-auto ${iconButton}`}
+              onClick={deselect}
+              title="Close"
+              type="button"
+            >
+              <X aria-hidden className="size-5" />
+            </button>
+            {side}
+          </aside>
+        )}
+      </main>
       {drawer && showsItem && (
         <Modal
           className={`mr-0 ml-auto h-dvh max-h-none w-[368px] max-w-none ${sideBox}`}
