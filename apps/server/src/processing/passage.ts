@@ -36,7 +36,7 @@ export const originalRange = (
 
   for (const { 0: part, index } of original.matchAll(plainStretch)) {
     const next = normalized + part.normalize("NFKD").length;
-    const isPlain = next - normalized === part.length;
+    const isPlain = /^[\0-\u{7F}]/u.test(part);
 
     if (start >= normalized && start < next) {
       from = index + (isPlain ? start - normalized : 0);

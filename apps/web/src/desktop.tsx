@@ -51,7 +51,14 @@ import { Days, Placeholder, Trouble, Waiting } from "./list.tsx";
 import { Player } from "./media.tsx";
 import { MatchPicture, Picture } from "./picture.tsx";
 import { Rail } from "./rail.tsx";
-import { go, goBack, listScreen, useRoute, viewEntry } from "./route.ts";
+import {
+  go,
+  goBack,
+  leaveItemAndSearch,
+  listScreen,
+  useRoute,
+  viewEntry,
+} from "./route.ts";
 
 const listStyles: readonly (readonly [ListStyle, LucideIcon, string])[] = [
   ["gallery", LayoutGrid, "Gallery"],
@@ -358,6 +365,8 @@ export const Desktop = ({
   const changeQuery = (text: string) => {
     if (route.screen === "list") {
       go({ screen: "search" });
+    } else if (route.id !== null && text === "") {
+      leaveItemAndSearch();
     } else if (route.id !== null || text === "") {
       goBack();
     }

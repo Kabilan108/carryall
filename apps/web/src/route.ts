@@ -141,6 +141,10 @@ export const goBack = (): void => {
   }
 };
 
+export const leaveItemAndSearch = (): void => {
+  window.history.go(-2);
+};
+
 export const leaveClosedItem = (open: ItemId | null): void => {
   const { id, screen } = snapshot();
 

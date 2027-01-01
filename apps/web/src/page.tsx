@@ -153,9 +153,9 @@ const Screens = (): ReactNode => {
 
   useEffect(() => {
     if (matchGone) {
-      go({ screen: query === "" ? "list" : "search" }, "replace");
+      goBack();
     }
-  }, [matchGone, query]);
+  }, [matchGone]);
 
   return layout === "phone" ? (
     <Phone base={base} />

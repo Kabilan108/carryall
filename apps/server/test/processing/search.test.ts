@@ -244,6 +244,7 @@ describe("search", { timeout: 60_000 }, () => {
         ],
         [`x${" ".repeat(300_000)}y`, "x y"],
         [far, "relay timeout"],
+        ["a 🆐 b", "d"],
         ["𝐀 10 m² is ½ ﬁle cafe\u0301s", "m2"],
         ["𝐀 10 m² is ½ ﬁle cafe\u0301s", "f"],
         ["𝐀 10 m² is ½ ﬁle cafe\u0301s", "cafe"],
@@ -273,6 +274,7 @@ describe("search", { timeout: 60_000 }, () => {
       assert.deepStrictEqual(
         signs.map(({ after, before, hit }) => [before, hit, after]),
         [
+          ["a ", "🆐", " b"],
           ["𝐀 10 ", "m²", " is ½ ﬁle cafe\u0301s"],
           ["𝐀 10 m² is ½ ", "ﬁ", "le cafe\u0301s"],
           ["𝐀 10 m² is ½ ﬁle ", "cafe\u0301", "s"],
