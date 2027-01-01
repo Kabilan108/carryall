@@ -22,7 +22,7 @@ const memberBlocks = ({
 }: Member): Buffer => {
   const body = Buffer.from(contents);
   const header = Buffer.alloc(blockBytes);
-  header.write(name, 0, 100);
+  header.write(name, 0, 100, "latin1");
   header.write(octal(mode, 8), 100);
   header.write(octal(0, 8), 108);
   header.write(octal(0, 8), 116);

@@ -3,9 +3,20 @@ import { UploadTarget } from "@carryall/contracts/domain";
 import { uploadContentPath, writeHeader } from "@carryall/contracts/routes";
 import { BunHttpClient } from "@effect/platform-bun";
 import { assert, layer } from "@effect/vitest";
-import { Config, Effect, FileSystem, Layer, Schedule, Schema } from "effect";
+import {
+  Config,
+  ConfigProvider,
+  Effect,
+  FileSystem,
+  Layer,
+  Option,
+  Schedule,
+  Schema,
+} from "effect";
 import { HttpClient, HttpClientRequest } from "effect/http";
 
+import { get } from "../src/get.ts";
+import { Json } from "../src/output.ts";
 import { Bench, Described, read, reportedBy, write } from "./support.ts";
 import { packed } from "./tar.ts";
 import type { Member } from "./tar.ts";
@@ -85,6 +96,31 @@ const leftovers = Effect.gen(function* leftovers() {
   const names = yield* fs.readDirectory(file("."));
 
   return names.filter((name) => name.startsWith(".carry-"));
+});
+
+const getWith = Effect.fnUntraced(function* getWith(
+  reference: string,
+  target: string,
+  fileSystem: FileSystem.FileSystem
+) {
+  const { url } = yield* Bench;
+
+  yield* get({
+    force: true,
+    noExtract: false,
+    reference,
+    to: Option.some(target),
+    version: Option.none(),
+  }).pipe(
+    Effect.provideService(Json, true),
+    Effect.provideService(FileSystem.FileSystem, fileSystem),
+    Effect.provide([
+      Layer.provideMerge(Carryall.layer(url), BunHttpClient.layer),
+      ConfigProvider.layer(
+        ConfigProvider.fromEnv({ env: { CARRYALL_URL: url } })
+      ),
+    ])
+  );
 });
 
 interface Crafted {
@@ -192,6 +228,17 @@ const crafted: readonly Crafted[] = [
     ],
     title: "read-only folders and a path with ..",
   },
+  {
+    code: "UnpackingFailed",
+    members: (victim) => [
+      top,
+      { mode: 0o555, name: "p/\u00FF", type: "folder" },
+      { mode: 0o555, name: "p/\u00FF/locked", type: "folder" },
+      { linkTo: victim, name: "p/\u00EF\u00BF\u00BD", type: "symlink" },
+      evil("p/../../victim/keep"),
+    ],
+    title: "a symlink named like an unreadable folder name",
+  },
 ];
 
 layer(Bench.layer, { excludeTestServices: true })("carry folders", (it) => {
@@ -253,12 +300,12 @@ layer(Bench.layer, { excludeTestServices: true })("carry folders", (it) => {
       const saved = yield* json(Saved, ["get", archive.id, "--to", "own"]);
       const unclear = yield* reportedBy(["get", folder.link, "--to", "own"]);
 
-      const packedEither = yield* json(Saved, [
+      const stillUnclear = yield* reportedBy([
         "get",
         folder.link,
         "--no-extract",
         "--to",
-        "either.tar.zst",
+        "own",
       ]);
 
       const listed = yield* json(Schema.Array(Described), ["ls"]);
@@ -271,7 +318,7 @@ layer(Bench.layer, { excludeTestServices: true })("carry folders", (it) => {
         "backup.tar.zst",
       ]);
       assert.strictEqual(unclear.error.code, "Ambiguous");
-      assert.strictEqual(packedEither.path, file("either.tar.zst"));
+      assert.strictEqual(stillUnclear.error.code, "Ambiguous");
 
       for (const items of [listed, found]) {
         assert.strictEqual(
@@ -387,6 +434,42 @@ layer(Bench.layer, { excludeTestServices: true })("carry folders", (it) => {
       assert.strictEqual(yield* read("taken/mine.txt"), "mine");
       assert.strictEqual(yield* read("occupied"), "a file");
       assert.deepStrictEqual(yield* fs.readDirectory(file("holder/taken")), []);
+      assert.deepStrictEqual(yield* leftovers, []);
+    })
+  );
+
+  it.effect("refuse a folder that appeared just before the last move", () =>
+    Effect.gen(function* test() {
+      const fs = yield* FileSystem.FileSystem;
+      const { file } = yield* Bench;
+      const { id } = yield* putFolder("raced");
+      const target = file("appeared");
+
+      const result = yield* getWith(id, target, {
+        ...fs,
+        chmod: (path, mode) =>
+          fs.makeDirectory(target).pipe(Effect.andThen(fs.chmod(path, mode))),
+      }).pipe(Effect.flip);
+
+      assert.deepInclude(result, { code: "AlreadyExists" });
+      assert.deepStrictEqual(yield* fs.readDirectory(target), []);
+      assert.deepStrictEqual(yield* leftovers, []);
+    })
+  );
+
+  it.effect("leave nothing behind when the last move fails", () =>
+    Effect.gen(function* test() {
+      const fs = yield* FileSystem.FileSystem;
+      const { file } = yield* Bench;
+      const { id } = yield* putFolder("stuck");
+      const target = file("unmoved");
+
+      yield* getWith(id, target, {
+        ...fs,
+        rename: (from) => fs.rename(from, "/proc/nowhere"),
+      }).pipe(Effect.flip);
+
+      assert.isFalse(yield* fs.exists(target));
       assert.deepStrictEqual(yield* leftovers, []);
     })
   );

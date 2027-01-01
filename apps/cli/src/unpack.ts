@@ -1,4 +1,3 @@
-import type { PlatformError } from "effect";
 import { Effect, FileSystem, Path } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
@@ -8,49 +7,41 @@ const ownerOnly = 0o700;
 
 const fileTypeUnit = 0o1_0000;
 
-const makeRemovable = (
-  folder: string
-): Effect.Effect<
-  void,
-  PlatformError.PlatformError,
-  FileSystem.FileSystem | Path.Path
-> =>
-  Effect.gen(function* makeFolderRemovable() {
-    const fs = yield* FileSystem.FileSystem;
-    const paths = yield* Path.Path;
-    yield* fs.chmod(folder, ownerOnly);
-
-    for (const { name, type } of yield* fs.readDirectoryEntries(folder)) {
-      if (type === "Directory") {
-        yield* makeRemovable(paths.join(folder, name));
-      }
-    }
-  });
+const silent = {
+  stderr: "ignore",
+  stdin: "ignore",
+  stdout: "ignore",
+} as const;
 
 const temporaryFolder = Effect.fnUntraced(function* temporaryFolder(
   directory: string
 ) {
   const fs = yield* FileSystem.FileSystem;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
 
   return yield* Effect.acquireRelease(
     fs.makeTempDirectory({ directory, prefix: ".carry-" }),
     (folder) =>
-      makeRemovable(folder).pipe(
-        Effect.ignore,
-        Effect.andThen(fs.remove(folder, { recursive: true })),
-        Effect.orDie
-      )
+      spawner
+        .exitCode(
+          ChildProcess.make("chmod", ["-R", "u+rwx", "--", folder], silent)
+        )
+        .pipe(
+          Effect.ignore,
+          Effect.andThen(fs.remove(folder, { recursive: true })),
+          Effect.orDie
+        )
   );
 });
 
 export const unpackFolder = Effect.fn("unpackFolder")(function* unpackFolder(
   archive: string,
-  beside: string
+  target: string
 ) {
   const fs = yield* FileSystem.FileSystem;
   const paths = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const temporary = yield* temporaryFolder(beside);
+  const temporary = yield* temporaryFolder(paths.dirname(target));
 
   const exitCode = yield* spawner.exitCode(
     ChildProcess.make(
@@ -66,9 +57,7 @@ export const unpackFolder = Effect.fn("unpackFolder")(function* unpackFolder(
       {
         env: { TAR_OPTIONS: undefined },
         extendEnv: true,
-        stderr: "ignore",
-        stdin: "ignore",
-        stdout: "ignore",
+        ...silent,
       }
     )
   );
@@ -92,13 +81,16 @@ export const unpackFolder = Effect.fn("unpackFolder")(function* unpackFolder(
   }
 
   const unpacked = paths.join(temporary, folder.name);
+  const { mode } = yield* fs.stat(unpacked);
 
-  const moveTo = Effect.fnUntraced(function* moveTo(target: string) {
-    const { mode } = yield* fs.stat(unpacked);
+  return yield* Effect.gen(function* moveIntoPlace() {
     yield* fs.chmod(unpacked, ownerOnly);
-    yield* fs.rename(unpacked, target);
-    yield* fs.chmod(target, mode % fileTypeUnit);
-  }, Effect.uninterruptible);
+    yield* fs.makeDirectory(target);
 
-  return { moveTo };
+    yield* fs
+      .rename(unpacked, target)
+      .pipe(Effect.tapError(() => Effect.ignore(fs.remove(target))));
+
+    yield* fs.chmod(target, mode % fileTypeUnit);
+  }).pipe(Effect.uninterruptible);
 });

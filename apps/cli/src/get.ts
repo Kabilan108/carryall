@@ -73,8 +73,7 @@ export const get = Effect.fn("get")(function* get(options: GetOptions) {
 
   const { item, linkName, version } = yield* locateFile(
     options.reference,
-    options.version,
-    !options.noExtract
+    options.version
   );
 
   const extracting = version.folder && !options.noExtract;
@@ -86,15 +85,10 @@ export const get = Effect.fn("get")(function* get(options: GetOptions) {
     extracting
   );
 
-  const refuseExisting = fs.exists(target).pipe(
-    Effect.filterOrFail(
-      (exists) => !exists,
-      () => (extracting ? folderInTheWay(target) : alreadyExists(target))
-    )
-  );
+  const inTheWay = extracting ? folderInTheWay(target) : alreadyExists(target);
 
-  if (extracting || !options.force) {
-    yield* refuseExisting;
+  if ((extracting || !options.force) && (yield* fs.exists(target))) {
+    return yield* inTheWay;
   }
 
   const partial = yield* fs.makeTempFileScoped({
@@ -133,21 +127,19 @@ export const get = Effect.fn("get")(function* get(options: GetOptions) {
     });
   }
 
-  if (extracting) {
-    const unpacked = yield* unpackFolder(partial, paths.dirname(target));
-    yield* refuseExisting;
-    yield* unpacked.moveTo(target);
-  } else {
-    yield* options.force
-      ? fs.rename(partial, target)
-      : fs
-          .link(partial, target)
-          .pipe(
-            Effect.catchReason("PlatformError", "AlreadyExists", () =>
-              Effect.fail(alreadyExists(target))
-            )
-          );
-  }
+  yield* Effect.gen(function* save() {
+    if (extracting) {
+      yield* unpackFolder(partial, target);
+    } else if (options.force) {
+      yield* fs.rename(partial, target);
+    } else {
+      yield* fs.link(partial, target);
+    }
+  }).pipe(
+    Effect.catchReason("PlatformError", "AlreadyExists", () =>
+      Effect.fail(inTheWay)
+    )
+  );
 
   const described = yield* describe(item, version);
 

@@ -101,8 +101,7 @@ export const locateVersion = Effect.fn("locateVersion")(function* locateVersion(
 
 export const locateFile = Effect.fn("locateFile")(function* locateFile(
   reference: string,
-  number: Option.Option<number>,
-  extract: boolean
+  number: Option.Option<number>
 ) {
   const matches = yield* contentsAt(reference);
 
@@ -116,7 +115,7 @@ export const locateFile = Effect.fn("locateFile")(function* locateFile(
     ({ exact, linkName, version }) =>
       exact &&
       version.sha256 === first.version.sha256 &&
-      (!extract || version.folder === first.version.folder) &&
+      version.folder === first.version.folder &&
       (linkName !== null || version.fileName === first.version.fileName)
   );
 
