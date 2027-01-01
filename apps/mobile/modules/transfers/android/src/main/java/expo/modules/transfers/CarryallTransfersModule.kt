@@ -31,35 +31,51 @@ class CarryallTransfersModule : Module() {
       }
       listeners.launch {
         store.progress.filterNotNull().collect {
-          sendEvent("onProgress", mapOf("id" to it.id, "sent" to it.sent.toDouble()))
+          sendEvent("onProgress", mapOf("attempt" to it.token, "sent" to it.sent.toDouble()))
         }
       }
     }
 
     OnDestroy { listeners.cancel() }
 
+    Function("ready") { origin: String ->
+      UploadService.ready(checkNotNull(appContext.reactContext), origin)
+    }
+
     AsyncFunction("list") { store.list() }
 
     AsyncFunction("importFiles") Coroutine { uris: List<String> ->
       withContext(Dispatchers.IO) {
-        store.stage(uris.map { context.document(Uri.parse(it)) })
+        try {
+          store.stage(uris.map { context.document(Uri.parse(it)) })
+          true
+        } catch (_: InsufficientSpace) {
+          false
+        }
       }
     }
 
-    AsyncFunction("enqueue") { id: String, options: String ->
-      store.enqueue(id, options)
-      UploadService.start(context)
+    AsyncFunction("enqueue") Coroutine { ids: List<String>, options: String ->
+      val application = context
+      withContext(Dispatchers.IO) {
+        store.enqueue(ids, options).forEach { it.release(UploadService.origin) }
+        UploadService.start(application)
+      }
     }
 
-    AsyncFunction("started") { id: String, uploadId: String -> store.started(id, uploadId) }
+    AsyncFunction("discard") { batch: String -> store.discard(batch) }
+    AsyncFunction("reserving") { token: String -> store.reserving(token) }
+    AsyncFunction("started") { token: String, uploadId: String -> store.started(token, uploadId) }
 
-    AsyncFunction("sendRange") Coroutine { id: String, url: String, start: Long, end: Long ->
-      withContext(Dispatchers.IO) { store.sendRange(id, url, start, end) }
+    AsyncFunction("sendRange") Coroutine { token: String, url: String, start: Long, end: Long ->
+      withContext(Dispatchers.IO) { store.sendRange(token, url, start, end) }
     }
 
-    AsyncFunction("complete") { id: String -> store.remove(id) }
-    AsyncFunction("fail") { id: String, problem: String -> store.fail(id, problem) }
-    AsyncFunction("cancel") { id: String -> store.remove(id) }
+    AsyncFunction("complete") { token: String -> store.complete(token) }
+    AsyncFunction("fail") { token: String, problem: String -> store.fail(token, problem) }
+    AsyncFunction("cancel") Coroutine { id: String ->
+      withContext(Dispatchers.IO) { store.cancel(id)?.release(UploadService.origin) }
+    }
 
     AsyncFunction("recover") {
       if (store.next() != null) UploadService.start(context)

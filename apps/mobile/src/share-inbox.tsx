@@ -1,12 +1,19 @@
 import type { App } from "@carryall/client/state/app";
-import { newestVersion } from "@carryall/client/view/files";
 import { sentLabel, sizeLabel } from "@carryall/client/view/sizes";
-import { Alias, UploadTarget } from "@carryall/contracts/domain";
-import { reservedAliases } from "@carryall/contracts/routes";
+import type { ItemId } from "@carryall/contracts/domain";
 import { useAtomValue } from "@effect/atom-react";
-import { Effect, Schema, pipe } from "effect";
+import { Effect, Schema } from "effect";
 import { getDocumentAsync } from "expo-document-picker";
-import { ArrowUp, File, Link, Pin, RotateCcw, X } from "lucide-react-native";
+import {
+  ArrowUp,
+  File,
+  FileText,
+  Link,
+  Pencil,
+  Pin,
+  RotateCcw,
+  X,
+} from "lucide-react-native";
 import { useEffect, useRef, useState } from "react";
 import {
   Alert,
@@ -26,11 +33,14 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import type { Job } from "./job.ts";
-import { destination } from "./job.ts";
+import {
+  aliasCheck,
+  aliasOwner,
+  savedDestination,
+  shareOptions,
+} from "./job.ts";
 import { fonts, useTheme } from "./theme.ts";
 import { cancel, listJobs, origin, Progress, transfers } from "./transfers.ts";
-
-const [newItem, , updateAlias, newAlias] = UploadTarget.members;
 
 const report = <A, E>(action: Effect.Effect<A, E>, message: string) => {
   Effect.runFork(
@@ -45,26 +55,34 @@ const report = <A, E>(action: Effect.Effect<A, E>, message: string) => {
 };
 
 export const pickFiles = () => {
-  const pick = Effect.promise(() =>
-    getDocumentAsync({
-      multiple: true,
-      copyToCacheDirectory: false,
-      base64: false,
-    })
-  ).pipe(
-    Effect.flatMap((result) =>
-      result.canceled
-        ? Effect.void
-        : Effect.promise(() =>
-            transfers.importFiles(result.assets.map((asset) => asset.uri))
-          )
-    )
-  );
+  const pick = Effect.gen(function* pick() {
+    const result = yield* Effect.promise(() =>
+      getDocumentAsync({
+        multiple: true,
+        copyToCacheDirectory: false,
+        base64: false,
+      })
+    );
 
-  report(
-    pick,
-    "Couldn’t read these files. Check storage space and file access."
-  );
+    if (result.canceled) {
+      return;
+    }
+
+    const uris = result.assets.map((asset) => asset.uri);
+
+    const imported = yield* Effect.promise(() =>
+      transfers.importFiles(uris)
+    ).pipe(Effect.flatMap(Schema.decodeUnknownEffect(Schema.Boolean)));
+
+    if (!imported) {
+      Alert.alert(
+        "Not enough space",
+        "Free up space on this device and choose the files again."
+      );
+    }
+  });
+
+  report(pick, "Couldn’t read these files. Check file access and try again.");
 };
 
 const useJobs = () => {
@@ -103,7 +121,7 @@ const useJobs = () => {
       if (Schema.is(Progress)(event)) {
         setJobs((rows) =>
           rows.map((row) =>
-            row.id === event.id ? { ...row, sent: event.sent } : row
+            row.attempt === event.attempt ? { ...row, sent: event.sent } : row
           )
         );
       }
@@ -170,62 +188,209 @@ const useAction = () => {
   return { busy, run };
 };
 
+const sourceIcons = { file: File, text: FileText, link: Link };
+
+const SourceRow = ({ job }: { readonly job: Job }) => {
+  const c = useTheme();
+  const Icon = sourceIcons[job.kind];
+
+  return (
+    <View style={s.row}>
+      <View style={[s.badge, { backgroundColor: c.well }]}>
+        <Icon size={18} color={c.ink} />
+      </View>
+      <Text numberOfLines={2} style={[s.label, { color: c.ink }]}>
+        {job.url ?? job.fileName}
+      </Text>
+      {job.kind !== "link" && (
+        <Text style={[s.note, { color: c.dim }]}>{sizeLabel(job.size)}</Text>
+      )}
+    </View>
+  );
+};
+
+const AliasField = ({
+  choices,
+  busy,
+}: {
+  readonly choices: ReturnType<typeof useChoices>;
+  readonly busy: boolean;
+}) => {
+  const c = useTheme();
+  const { name, existing, approved, setName, setApproved, options } = choices;
+
+  return (
+    <>
+      <TextInput
+        style={[s.input, { color: c.ink, backgroundColor: c.well }]}
+        autoCapitalize="none"
+        autoCorrect={false}
+        editable={!busy}
+        selectionColor={c.dim}
+        placeholder="Alias (optional)"
+        accessibilityLabel="Alias"
+        placeholderTextColor={c.dim}
+        value={name}
+        onChangeText={(value) => {
+          setName(value);
+          setApproved(null);
+        }}
+      />
+      {choices.check !== null && (
+        <Text style={[s.note, s.hint, { color: c.dim }]}>{choices.check}</Text>
+      )}
+      {choices.check === null && existing && (
+        <View style={s.row}>
+          <View style={s.flex}>
+            <Text style={[s.note, { color: c.dim }]} numberOfLines={2}>
+              In use by {aliasOwner(existing)}
+            </Text>
+            <Text style={[s.name, { color: c.ink }]}>
+              {existing.kind === "link"
+                ? "Choose another alias for this file."
+                : "Add a version"}
+            </Text>
+          </View>
+          {existing.kind !== "link" && (
+            <Switch
+              accessibilityLabel="Update existing alias"
+              disabled={busy}
+              value={approved === existing.id}
+              onValueChange={(selected) => {
+                setApproved(selected ? existing.id : null);
+              }}
+              trackColor={{ false: c.line, true: c.dim }}
+              thumbColor={c.ink}
+            />
+          )}
+        </View>
+      )}
+      {choices.check === null && !existing && options === null && (
+        <Text style={[s.note, s.hint, { color: c.red }]}>
+          {approved === null
+            ? "Use up to 63 lowercase letters, digits or hyphens. Start with a letter or digit. Some names are reserved."
+            : "This alias changed. Edit the name to choose again."}
+        </Text>
+      )}
+    </>
+  );
+};
+
+const useChoices = (app: App, first: Job, single: boolean) => {
+  const saved = savedDestination(first);
+
+  const [name, setName] = useState<string>(() => {
+    if (saved && "alias" in saved.target) {
+      return saved.target.alias;
+    }
+
+    return saved?.updateAlias ?? "";
+  });
+
+  const [kept, setKept] = useState(saved?.kept ?? false);
+
+  const [approved, setApproved] = useState<ItemId | null>(() =>
+    saved && "id" in saved.target ? saved.target.id : null
+  );
+
+  const listing = useAtomValue(app.listing);
+  const canName = single && first.kind === "file";
+  const alias = canName ? name.trim() : "";
+  const existing = listing.items.find((item) => item.alias === alias);
+  const updating = existing?.id === approved;
+  const alreadyKept = updating && existing.kept;
+  const check = aliasCheck(saved, alias, listing);
+
+  const options =
+    check === null
+      ? shareOptions(origin, kept, alias, existing, approved)
+      : null;
+
+  const changed =
+    first.uploadId !== undefined &&
+    options !== null &&
+    options !== first.options;
+
+  return {
+    name,
+    setName,
+    kept,
+    setKept,
+    approved,
+    setApproved,
+    existing,
+    canName,
+    check,
+    alreadyKept,
+    options,
+    changed,
+    updating,
+  };
+};
+
 const ShareSheet = ({
   app,
+  first,
   batch,
+  finishEdit,
 }: {
   readonly app: App;
+  readonly first: Job;
   readonly batch: readonly Job[];
+  readonly finishEdit: () => void;
 }) => {
   const c = useTheme();
   const insets = useSafeAreaInsets();
-  const [name, setName] = useState("");
-  const [kept, setKept] = useState(false);
+  const editing = first.state === "failed";
   const { busy, run } = useAction();
-  const [update, setUpdate] = useState(false);
-  const { items } = useAtomValue(app.listing);
-  const alias = name.trim();
-  const existing = items.find((item) => item.alias === alias);
-  const canName = batch.length === 1 && batch[0]?.kind === "file";
+  const choices = useChoices(app, first, batch.length === 1);
 
-  const valid =
-    alias === "" || (Schema.is(Alias)(alias) && !reservedAliases.has(alias));
+  const { kept, setKept, canName, alreadyKept, options, changed, updating } =
+    choices;
 
-  const label = batch.length === 1 ? "Upload" : `Upload ${batch.length} files`;
-
-  const blocked =
-    !valid || (existing !== undefined && (!update || existing.kind === "link"));
+  const blocked = options === null || busy;
+  const track = { false: c.line, true: c.dim };
 
   const close = () => {
-    run(pipe(batch, Effect.forEach(cancel)), "Couldn’t discard this share.");
-  };
-
-  const submit = () => {
-    if (blocked || busy) {
+    if (busy) {
       return;
     }
 
-    const target =
-      alias === ""
-        ? newItem.make({})
-        : (update ? updateAlias : newAlias).make({ alias: Alias.make(alias) });
+    if (editing) {
+      finishEdit();
+    } else {
+      run(
+        Effect.promise(() => transfers.discard(first.batch)),
+        "Couldn’t discard this share."
+      );
+    }
+  };
 
-    const options = destination({ origin, kept, target });
+  const submit = () => {
+    if (options === null || busy) {
+      return;
+    }
+
     run(
       requestNotifications.pipe(
         Effect.ignore,
         Effect.andThen(
-          pipe(
-            batch,
-            Effect.forEach((job: Job) =>
-              Effect.promise(() => transfers.enqueue(job.id, options))
+          Effect.promise(() =>
+            transfers.enqueue(
+              batch.map((job) => job.id),
+              options
             )
           )
-        )
+        ),
+        Effect.tap(() => Effect.sync(finishEdit))
       ),
       "Couldn’t start the upload. Try again."
     );
   };
+
+  const retrying = editing && first.options === options;
+  const label = batch.length === 1 ? "Upload" : `Upload ${batch.length} items`;
+  const action = updating ? "Add a version" : label;
 
   return (
     <Modal
@@ -236,112 +401,82 @@ const ShareSheet = ({
     >
       <KeyboardAvoidingView behavior="padding" style={s.backdrop}>
         <Pressable
-          accessibilityLabel="Dismiss share"
-          style={StyleSheet.absoluteFill}
+          accessibilityLabel={editing ? "Close editor" : "Cancel share"}
+          style={[
+            StyleSheet.absoluteFill,
+            { backgroundColor: c.page, opacity: 0.65 },
+          ]}
           onPress={close}
+          disabled={busy}
         />
         <View
           style={[
             s.sheet,
-            { backgroundColor: c.panel, paddingBottom: insets.bottom + 16 },
+            {
+              backgroundColor: c.panel,
+              borderColor: c.line,
+              paddingBottom: insets.bottom + 10,
+            },
           ]}
         >
-          <View style={[s.handle, { backgroundColor: c.line }]} />
           <View style={s.row}>
-            <Text style={[s.title, { color: c.ink }]}>Add to Carryall</Text>
+            <Text style={[s.title, { color: c.ink }]}>
+              {editing ? "Edit upload" : "Add to Carryall"}
+            </Text>
             <Pressable
               onPress={close}
+              disabled={busy}
               style={s.icon}
               accessibilityRole="button"
-              accessibilityLabel="Cancel share"
+              accessibilityLabel={editing ? "Close editor" : "Cancel share"}
             >
-              <X size={22} color={c.dim} />
+              <X size={20} color={c.dim} />
             </Pressable>
           </View>
-          <ScrollView keyboardShouldPersistTaps="handled" style={s.files}>
+          <ScrollView keyboardShouldPersistTaps="handled" style={s.content}>
             {batch.map((job) => (
-              <View style={s.row} key={job.id}>
-                {job.kind === "link" ? (
-                  <Link color={c.dim} size={20} />
-                ) : (
-                  <File color={c.dim} size={20} />
-                )}
-                <Text numberOfLines={2} style={[s.label, { color: c.ink }]}>
-                  {job.url ?? job.fileName}
-                </Text>
-                <Text style={[s.note, { color: c.dim }]}>
-                  {sizeLabel(job.size)}
-                </Text>
-              </View>
+              <SourceRow job={job} key={job.id} />
             ))}
-          </ScrollView>
-          {canName && (
-            <>
-              <TextInput
-                style={[s.input, { color: c.ink, backgroundColor: c.well }]}
-                autoCapitalize="none"
-                autoCorrect={false}
-                placeholder="Alias (optional)"
-                accessibilityLabel="Alias"
-                placeholderTextColor={c.dim}
-                value={name}
-                onChangeText={(value) => {
-                  setName(value);
-                  setUpdate(false);
-                }}
+            {first.problem !== undefined && (
+              <Text style={[s.note, s.hint, { color: c.red }]}>
+                {first.problem}
+              </Text>
+            )}
+            {canName && <AliasField choices={choices} busy={busy} />}
+            <View style={s.row}>
+              <Pin color={c.dim} size={18} />
+              <Text style={[s.label, { color: c.ink }]}>Keep</Text>
+              <Text style={[s.note, { color: c.dim }]}>
+                {kept || alreadyKept ? "No expiry" : "14 days"}
+              </Text>
+              <Switch
+                accessibilityLabel="Keep"
+                disabled={busy || alreadyKept}
+                value={kept || alreadyKept}
+                onValueChange={setKept}
+                trackColor={track}
+                thumbColor={c.ink}
               />
-              {!valid && (
-                <Text style={[s.note, { color: c.red }]}>
-                  Choose an available name with up to 63 lowercase letters,
-                  digits or hyphens. Start with a letter or digit.
-                </Text>
-              )}
-              {existing !== undefined && (
-                <View style={s.row}>
-                  <Text style={[s.label, { color: c.ink }]}>
-                    {existing.kind === "link"
-                      ? "This alias belongs to a link. Choose another."
-                      : `Update ${newestVersion(existing).fileName}?`}
-                  </Text>
-                  {existing.kind !== "link" && (
-                    <Switch
-                      accessibilityLabel="Update existing alias"
-                      value={update}
-                      onValueChange={setUpdate}
-                      trackColor={{ false: c.line, true: c.dim }}
-                      thumbColor={c.ink}
-                    />
-                  )}
-                </View>
-              )}
-            </>
-          )}
-          <View style={s.row}>
-            <Pin color={c.dim} size={20} />
-            <Text style={[s.label, { color: c.ink }]}>Keep</Text>
-            <Text style={[s.note, { color: c.dim }]}>
-              {kept ? "No expiry" : "14 days"}
-            </Text>
-            <Switch
-              accessibilityLabel="Keep"
-              value={kept}
-              onValueChange={setKept}
-              trackColor={{ false: c.line, true: c.dim }}
-              thumbColor={c.ink}
-            />
-          </View>
+            </View>
+            {changed && (
+              <Text style={[s.note, s.hint, { color: c.dim }]}>
+                Changed settings start a new upload. Retry the original to
+                resume it.
+              </Text>
+            )}
+          </ScrollView>
           <Pressable
             accessibilityRole="button"
             style={[
               s.button,
-              { backgroundColor: c.ink, opacity: blocked || busy ? 0.5 : 1 },
+              { backgroundColor: c.ink, opacity: blocked ? 0.45 : 1 },
             ]}
-            disabled={blocked || busy}
+            disabled={blocked}
             onPress={submit}
           >
-            <ArrowUp size={20} color={c.page} />
+            <ArrowUp size={18} color={c.page} />
             <Text style={[s.buttonText, { color: c.page }]}>
-              {update ? "Add a version" : label}
+              {retrying ? "Retry" : action}
             </Text>
           </Pressable>
         </View>
@@ -350,7 +485,13 @@ const ShareSheet = ({
   );
 };
 
-const TransferRow = ({ job }: { readonly job: Job }) => {
+const TransferRow = ({
+  job,
+  edit,
+}: {
+  readonly job: Job;
+  readonly edit: () => void;
+}) => {
   const c = useTheme();
   const { busy, run } = useAction();
 
@@ -359,7 +500,7 @@ const TransferRow = ({ job }: { readonly job: Job }) => {
 
     if (options !== undefined) {
       run(
-        Effect.promise(() => transfers.enqueue(job.id, options)),
+        Effect.promise(() => transfers.enqueue([job.id], options)),
         "Couldn’t retry this upload."
       );
     }
@@ -369,7 +510,7 @@ const TransferRow = ({ job }: { readonly job: Job }) => {
     <View style={s.row}>
       <View style={s.flex}>
         <Text style={[s.name, { color: c.ink }]} numberOfLines={1}>
-          {job.fileName}
+          {job.url ?? job.fileName}
         </Text>
         <Text
           style={[s.note, { color: job.state === "failed" ? c.red : c.dim }]}
@@ -378,16 +519,27 @@ const TransferRow = ({ job }: { readonly job: Job }) => {
             (job.state === "queued" ? "Queued" : sentLabel(job.sent, job.size))}
         </Text>
       </View>
-      {job.state === "failed" && (
-        <Pressable
-          style={s.icon}
-          disabled={busy}
-          onPress={retry}
-          accessibilityRole="button"
-          accessibilityLabel="Retry upload"
-        >
-          <RotateCcw color={c.ink} size={20} />
-        </Pressable>
+      {job.state === "failed" && savedDestination(job)?.origin === origin && (
+        <>
+          <Pressable
+            style={s.icon}
+            disabled={busy}
+            onPress={edit}
+            accessibilityRole="button"
+            accessibilityLabel="Edit upload"
+          >
+            <Pencil color={c.ink} size={18} />
+          </Pressable>
+          <Pressable
+            style={s.icon}
+            disabled={busy}
+            onPress={retry}
+            accessibilityRole="button"
+            accessibilityLabel="Retry upload"
+          >
+            <RotateCcw color={c.ink} size={19} />
+          </Pressable>
+        </>
       )}
       <Pressable
         style={s.icon}
@@ -406,17 +558,31 @@ const TransferRow = ({ job }: { readonly job: Job }) => {
 
 export const ShareInbox = ({ app }: { readonly app: App }) => {
   const jobs = useJobs();
+  const [editing, setEditing] = useState<string | null>(null);
   const c = useTheme();
   const insets = useSafeAreaInsets();
-  const first = jobs.find((job) => job.state === "draft");
+
+  const failed = jobs.find(
+    (job) => job.id === editing && job.state === "failed"
+  );
+
+  const first = failed ?? jobs.find((job) => job.state === "draft");
 
   if (first) {
     return (
       <ShareSheet
-        key={first.batch}
-        batch={jobs.filter(
-          (job) => job.batch === first.batch && job.state === "draft"
-        )}
+        key={failed?.id ?? first.batch}
+        first={first}
+        finishEdit={() => {
+          setEditing((current) => (current === first.id ? null : current));
+        }}
+        batch={
+          failed
+            ? [failed]
+            : jobs.filter(
+                (job) => job.batch === first.batch && job.state === "draft"
+              )
+        }
         app={app}
       />
     );
@@ -434,7 +600,13 @@ export const ShareInbox = ({ app }: { readonly app: App }) => {
       ]}
     >
       {jobs.map((job) => (
-        <TransferRow key={job.id} job={job} />
+        <TransferRow
+          key={job.id}
+          job={job}
+          edit={() => {
+            setEditing(job.id);
+          }}
+        />
       ))}
     </ScrollView>
   );
@@ -442,44 +614,53 @@ export const ShareInbox = ({ app }: { readonly app: App }) => {
 
 const s = StyleSheet.create({
   flex: { flex: 1 },
-  backdrop: { flex: 1, justifyContent: "flex-end", backgroundColor: "#0008" },
+  backdrop: { flex: 1, justifyContent: "flex-end" },
   sheet: {
-    borderTopLeftRadius: 26,
-    borderTopRightRadius: 26,
-    paddingHorizontal: 22,
-    paddingTop: 10,
-    gap: 10,
+    borderRadius: 22,
+    borderWidth: 1,
+    margin: 10,
+    paddingHorizontal: 16,
+    paddingTop: 4,
+    gap: 4,
     maxHeight: "90%",
   },
-  handle: { width: 38, height: 4, borderRadius: 2, alignSelf: "center" },
-  title: { fontFamily: fonts.bold, fontSize: 23, flex: 1, letterSpacing: -0.6 },
-  row: { flexDirection: "row", alignItems: "center", gap: 10, minHeight: 48 },
+  content: { flexGrow: 0 },
+  title: { fontFamily: fonts.bold, fontSize: 20, flex: 1, letterSpacing: -0.5 },
+  row: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 48 },
   icon: {
     alignItems: "center",
     justifyContent: "center",
     width: 44,
     height: 48,
   },
+  badge: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   label: { fontSize: 16, fontFamily: fonts.medium, flex: 1 },
   note: { fontSize: 14, fontFamily: fonts.regular },
+  hint: { marginVertical: 6 },
   name: { fontSize: 15, fontFamily: fonts.medium },
-  files: { flexGrow: 0, maxHeight: 192 },
   input: {
     fontFamily: fonts.regular,
     fontSize: 16,
     borderRadius: 12,
-    paddingHorizontal: 14,
-    minHeight: 50,
+    paddingHorizontal: 12,
+    marginVertical: 6,
+    minHeight: 46,
   },
   button: {
-    borderRadius: 15,
-    minHeight: 54,
+    borderRadius: 14,
+    minHeight: 48,
     alignItems: "center",
     justifyContent: "center",
     flexDirection: "row",
     gap: 6,
   },
-  buttonText: { fontFamily: fonts.bold, fontSize: 17 },
+  buttonText: { fontFamily: fonts.bold, fontSize: 16 },
   queue: {
     position: "absolute",
     left: 12,

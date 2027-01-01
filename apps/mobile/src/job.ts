@@ -1,16 +1,24 @@
 import { Carryall } from "@carryall/client/api";
+import type { Listing } from "@carryall/client/state/items";
 import type { SendRange } from "@carryall/client/uploader";
 import { upload } from "@carryall/client/uploader";
+import type { Failure } from "@carryall/client/view/failures";
+import { failureText } from "@carryall/client/view/failures";
+import { nameOf, newestVersion } from "@carryall/client/view/files";
+import type { Item, ItemId } from "@carryall/contracts/domain";
 import {
+  Alias,
   ItemKind,
   Sha256,
   UploadId,
   UploadTarget,
 } from "@carryall/contracts/domain";
-import { Refused } from "@carryall/contracts/errors";
-import { Effect, Function, Schema } from "effect";
+import { AliasTaken, Refused } from "@carryall/contracts/errors";
+import { reservedAliases } from "@carryall/contracts/routes";
+import { Effect, Function, Option, Schema } from "effect";
 
 export const Job = Schema.Struct({
+  attempt: Schema.optionalKey(Schema.NonEmptyString),
   batch: Schema.NonEmptyString,
   fileName: Schema.NonEmptyString,
   id: Schema.NonEmptyString,
@@ -32,11 +40,82 @@ export const Destination = Schema.fromJsonString(
   Schema.Struct({
     origin: Schema.NonEmptyString,
     kept: Schema.Boolean,
+    updateAlias: Schema.optionalKey(Alias),
     target: UploadTarget,
   })
 );
 
 export const destination = Schema.encodeSync(Destination);
+
+export const savedDestination = (job: Job) =>
+  Option.getOrUndefined(Schema.decodeUnknownOption(Destination)(job.options));
+
+const [newItem, updateItem, unboundAlias, newAlias] = UploadTarget.members;
+
+export const shareOptions = (
+  origin: string,
+  kept: boolean,
+  name: string,
+  existing: Item | undefined,
+  approved: ItemId | null
+) => {
+  if (name === "" && approved === null) {
+    return destination({ origin, kept, target: newItem.make({}) });
+  }
+
+  if (!Schema.is(Alias)(name) || reservedAliases.has(name)) {
+    return null;
+  }
+
+  if (!existing) {
+    return approved === null
+      ? destination({ origin, kept, target: newAlias.make({ alias: name }) })
+      : null;
+  }
+
+  if (
+    existing.kind === "link" ||
+    existing.alias !== name ||
+    existing.id !== approved
+  ) {
+    return null;
+  }
+
+  return destination({
+    origin,
+    kept,
+    target: updateItem.make({ id: existing.id }),
+    updateAlias: name,
+  });
+};
+
+export const aliasCheck = (
+  saved: typeof Destination.Type | undefined,
+  alias: string,
+  listing: Listing
+) => {
+  if (!saved || saved.updateAlias !== alias) {
+    return null;
+  }
+
+  if (listing.problem !== null) {
+    return "Can’t check this alias while offline. Retry uses the original item.";
+  }
+
+  return listing.revision === null ? "Checking this alias…" : null;
+};
+
+export const aliasOwner = (item: Item) => {
+  const version = newestVersion(item);
+  const name = item.url ?? nameOf(item, version);
+
+  return `${name} · v${version.number} · ${version.from}`;
+};
+
+export const transferProblem = (error: Failure) =>
+  Schema.is(AliasTaken)(error)
+    ? `“${error.alias}” belongs to ${aliasOwner(error.item)}`
+    : failureText(error);
 
 interface Transfer {
   readonly job: Job;
@@ -57,6 +136,12 @@ export const runTransfer = Effect.fn("mobile.runTransfer")(
 
     const { kept, target } = saved;
     const { fileName, size, mediaType, kind } = job;
+
+    if (Schema.is(unboundAlias)(target)) {
+      return yield* new Refused({
+        reason: "Edit this upload to confirm which item to update.",
+      });
+    }
 
     if (kind === "link") {
       const { items } = yield* Carryall;

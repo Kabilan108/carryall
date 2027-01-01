@@ -1,12 +1,10 @@
-import { Carryall } from "@carryall/client/api";
 import { TransferFailed } from "@carryall/client/uploader";
-import { failureText } from "@carryall/client/view/failures";
-import { Effect, Option, Schema } from "effect";
+import { Deferred, Effect, Schema } from "effect";
 import type { EventSubscription } from "expo";
 import { requireNativeModule } from "expo";
 import { AppRegistry } from "react-native";
 
-import { Destination, Job, runTransfer } from "./job.ts";
+import { Job, runTransfer, transferProblem } from "./job.ts";
 import { clientLayer } from "./platform.ts";
 
 declare const process: {
@@ -21,7 +19,10 @@ export const origin = Schema.decodeUnknownSync(originSchema)(
   process.env.EXPO_PUBLIC_CARRYALL_URL
 );
 
-export const Progress = Schema.Struct({ id: Schema.String, sent: Schema.Int });
+export const Progress = Schema.Struct({
+  attempt: Schema.NonEmptyString,
+  sent: Schema.Int,
+});
 
 interface Events {
   onChange: () => void;
@@ -33,18 +34,21 @@ interface Transfers {
     name: E,
     listener: Events[E]
   ) => EventSubscription;
+  readonly ready: (server: string) => void;
   readonly list: () => Promise<readonly Job[]>;
-  readonly importFiles: (uris: string[]) => Promise<void>;
-  readonly enqueue: (id: string, options: string) => Promise<void>;
-  readonly started: (id: string, uploadId: string) => Promise<void>;
+  readonly importFiles: (uris: string[]) => Promise<boolean>;
+  readonly enqueue: (ids: string[], options: string) => Promise<void>;
+  readonly discard: (batch: string) => Promise<void>;
+  readonly reserving: (attempt: string) => Promise<void>;
+  readonly started: (attempt: string, uploadId: string) => Promise<void>;
   readonly sendRange: (
-    id: string,
+    attempt: string,
     url: string,
     start: number,
     end: number
   ) => Promise<number>;
-  readonly complete: (id: string) => Promise<void>;
-  readonly fail: (id: string, problem: string) => Promise<void>;
+  readonly complete: (attempt: string) => Promise<void>;
+  readonly fail: (attempt: string, problem: string) => Promise<void>;
   readonly cancel: (id: string) => Promise<void>;
   readonly recover: () => Promise<void>;
 }
@@ -56,21 +60,30 @@ export const listJobs = Effect.promise(() => transfers.list()).pipe(
 );
 
 const task = Schema.decodeUnknownSync(
-  Schema.Struct({ id: Schema.NonEmptyString })
+  Schema.Struct({ attempt: Schema.NonEmptyString })
 );
 
 const layer = clientLayer(origin);
 
-const perform = Effect.fn("mobile.perform")(function* perform(job: Job) {
-  const { id } = job;
+const perform = Effect.fn("mobile.perform")(function* perform(
+  job: Job,
+  attempt: string,
+  reserved: Deferred.Deferred<string>
+) {
+  if (job.kind !== "link") {
+    yield* Effect.promise(() => transfers.reserving(attempt));
+  }
+
   yield* runTransfer({
     job,
     origin,
     started: (uploadId) =>
-      Effect.promise(() => transfers.started(id, uploadId)),
+      Effect.promise(() => transfers.started(attempt, uploadId)).pipe(
+        Effect.tap(() => Deferred.succeed(reserved, uploadId))
+      ),
     send: ({ path, start, end }) =>
       Effect.tryPromise({
-        try: () => transfers.sendRange(id, origin + path, start, end),
+        try: () => transfers.sendRange(attempt, origin + path, start, end),
         catch: (cause) => new TransferFailed({ cause }),
       }).pipe(
         Effect.flatMap((status) =>
@@ -80,28 +93,30 @@ const perform = Effect.fn("mobile.perform")(function* perform(job: Job) {
         )
       ),
   });
-  yield* Effect.promise(() => transfers.complete(id));
+  yield* Effect.promise(() => transfers.complete(attempt));
 });
 
-const active = (id: string) =>
+const active = (attempt: string) =>
   listJobs.pipe(
     Effect.map((rows) =>
-      rows.find((row) => row.id === id && row.state === "sending")
+      rows.find((row) => row.attempt === attempt && row.state === "sending")
     )
   );
 
-const stopped = (id: string) =>
-  Effect.callback<undefined, Schema.SchemaError>((resume) => {
+const stopped = (job: Job) =>
+  Effect.callback<boolean, Schema.SchemaError>((resume) => {
     const check = () => {
       Effect.runFork(
-        active(id).pipe(
+        listJobs.pipe(
           Effect.match({
             onFailure: (error) => {
               resume(Effect.fail(error));
             },
-            onSuccess: (job) => {
-              if (job === undefined) {
-                resume(Effect.undefined);
+            onSuccess: (rows) => {
+              const current = rows.find((row) => row.id === job.id);
+
+              if (current === undefined || current.attempt !== job.attempt) {
+                resume(Effect.succeed(current === undefined));
               }
             },
           })
@@ -117,46 +132,48 @@ const stopped = (id: string) =>
     });
   });
 
-const execute = Effect.fn("mobile.execute")(function* execute(id: string) {
-  const job = yield* active(id);
+const execute = Effect.fn("mobile.execute")(function* execute(attempt: string) {
+  const job = yield* active(attempt);
 
   if (job !== undefined) {
-    yield* Effect.raceFirst(perform(job), stopped(id));
+    const reserved = yield* Deferred.make<string>();
+
+    const stop = stopped(job).pipe(
+      Effect.flatMap((removed) =>
+        removed && job.kind !== "link"
+          ? Deferred.await(reserved).pipe(
+              Effect.timeoutOption("5 seconds"),
+              Effect.asVoid
+            )
+          : Effect.void
+      )
+    );
+
+    yield* Effect.raceFirst(perform(job, attempt, reserved), stop);
   }
 }, Effect.provide(layer));
 
 AppRegistry.registerHeadlessTask("CarryallUpload", () => (data) => {
-  const { id } = task(data);
+  const { attempt } = task(data);
 
   return Effect.runPromise(
-    execute(id).pipe(
-      Effect.mapError(failureText),
+    execute(attempt).pipe(
+      Effect.mapError(transferProblem),
       Effect.matchEffect({
         onSuccess: () => Effect.void,
         onFailure: (message) =>
-          Effect.promise(() => transfers.fail(id, message)),
+          Effect.promise(() => transfers.fail(attempt, message)),
       }),
       Effect.catchCause(() =>
         Effect.promise(() =>
-          transfers.fail(id, "Couldn’t finish this transfer. Try again.")
+          transfers.fail(attempt, "Couldn’t finish this transfer. Try again.")
         )
       )
     )
   );
 });
 
-export const cancel = Effect.fn("mobile.cancel")(function* cancel(job: Job) {
-  yield* Effect.promise(() => transfers.cancel(job.id));
-  const id = job.uploadId;
+transfers.ready(origin);
 
-  if (id !== undefined && job.options !== undefined) {
-    const saved = Schema.decodeOption(Destination)(job.options);
-
-    if (Option.isSome(saved) && saved.value.origin === origin) {
-      const { uploads } = yield* Carryall;
-      yield* uploads
-        .cancel({ params: { id } })
-        .pipe(Effect.timeout("5 seconds"), Effect.ignore);
-    }
-  }
-}, Effect.provide(layer));
+export const cancel = (job: Job) =>
+  Effect.promise(() => transfers.cancel(job.id));

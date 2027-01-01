@@ -1,21 +1,33 @@
 import { TransferFailed } from "@carryall/client/uploader";
+import { UploadTarget } from "@carryall/contracts/domain";
 import { uploadContentPath } from "@carryall/contracts/routes";
 import { assert, it } from "@effect/vitest";
 import { Effect, Schema } from "effect";
 
 import {
   TestPlatform,
+  alias as byAlias,
   bytes,
   createUpload,
   newAlias,
   newItem,
+  put,
   request,
   sendContent,
   sha256,
   startServer,
   temporaryFolder,
 } from "../../server/test/harness.ts";
-import { Job, destination, runTransfer } from "../src/job.ts";
+import {
+  Destination,
+  Job,
+  aliasCheck,
+  destination,
+  runTransfer,
+  savedDestination,
+  shareOptions,
+  transferProblem,
+} from "../src/job.ts";
 import { clientLayer } from "../src/platform.ts";
 
 const contents = "a file from an Android share";
@@ -200,9 +212,132 @@ it.effect(
         (yield* attempt(share("http://localhost:9999")))._tag,
         "Refused"
       );
+
+      const legacy = destination({
+        origin: server.url,
+        target: byAlias("notes"),
+        kept: false,
+      });
+
+      assert.strictEqual(
+        (yield* attempt({ ...share(server.url), options: legacy }))._tag,
+        "Refused"
+      );
       assert.strictEqual(
         (yield* attempt({ ...share(server.url), sha256: "broken" }))._tag,
         "SchemaError"
       );
+    }).pipe(Effect.provide(TestPlatform))
+);
+
+it("defaults to a new item and rejects reserved or invalid aliases", () => {
+  const origin = "http://127.0.0.1:8500";
+  const decode = Schema.decodeUnknownSync(Destination);
+  assert.deepStrictEqual(
+    decode(shareOptions(origin, true, "", undefined, null)),
+    { origin, kept: true, target: newItem }
+  );
+
+  for (const name of ["api", "a b", "UPPER", "-file", "a".repeat(64)]) {
+    assert.isNull(shareOptions(origin, false, name, undefined, null));
+  }
+});
+
+it.effect(
+  "shows the winner of an alias race and binds approval to that item",
+  () =>
+    Effect.gen(function* test() {
+      const server = yield* startServer(yield* temporaryFolder);
+      const origin = server.url;
+      const alias = "field-notes";
+
+      const options = shareOptions(origin, true, alias, undefined, null);
+      assert.isNotNull(options);
+
+      const winner = yield* put(server, {
+        contents: "previous",
+        fileName: "first.txt",
+        target: newAlias(alias),
+      });
+
+      const job = yield* Schema.decodeEffect(Job)({
+        ...share(origin),
+        options,
+      });
+
+      const failure = yield* runTransfer({
+        job,
+        origin,
+        started: () => Effect.die("unexpected reservation"),
+        send: () => Effect.die("unexpected send"),
+      }).pipe(Effect.provide(clientLayer(origin)), Effect.flip);
+
+      assert.match(transferProblem(failure), /field-notes.*first\.txt.*v1/u);
+      assert.isNull(shareOptions(origin, true, alias, winner, null));
+      assert.isNull(shareOptions(origin, true, alias, undefined, winner.id));
+      const approved = shareOptions(origin, true, alias, winner, winner.id);
+      assert.isNotNull(approved);
+
+      const edited = yield* Schema.decodeEffect(Job)({
+        ...job,
+        options: approved,
+      });
+
+      const saved = savedDestination(edited);
+      assert.strictEqual(saved?.updateAlias, alias);
+      const loading = { revision: null, items: [], problem: null };
+      assert.strictEqual(
+        aliasCheck(saved, alias, loading),
+        "Checking this alias…"
+      );
+      assert.include(
+        aliasCheck(saved, alias, { ...loading, problem: "offline" }) ?? "",
+        "original item"
+      );
+      assert.isNull(aliasCheck(saved, alias, { ...loading, revision: 1 }));
+      assert.isNull(aliasCheck(saved, "other", loading));
+      assert.isTrue(saved?.kept);
+      assert.deepStrictEqual(
+        saved?.target,
+        UploadTarget.members[1].make({ id: winner.id })
+      );
+
+      yield* server.api.items.update({
+        params: { id: winner.id },
+        payload: { alias: null },
+      });
+
+      const replacement = yield* put(server, {
+        contents: "replacement",
+        target: newAlias(alias),
+      });
+
+      assert.isNull(shareOptions(origin, true, alias, replacement, winner.id));
+      assert.isNull(shareOptions(origin, true, "other", winner, winner.id));
+
+      const updated = yield* runTransfer({
+        job: edited,
+        origin,
+        started: () => Effect.void,
+        send: ({ path, start, end }) =>
+          request(server, "PATCH", path, {
+            body: body.subarray(start, end),
+            headers: { "x-carryall": "1" },
+          }).pipe(
+            Effect.asVoid,
+            Effect.mapError((cause) => new TransferFailed({ cause })),
+            Effect.provide(TestPlatform)
+          ),
+      }).pipe(Effect.provide(clientLayer(origin)));
+
+      assert.strictEqual(updated.id, winner.id);
+      assert.isTrue(updated.kept);
+      assert.lengthOf(updated.versions, 2);
+
+      const untouched = yield* server.api.items.get({
+        params: { id: replacement.id },
+      });
+
+      assert.lengthOf(untouched.versions, 1);
     }).pipe(Effect.provide(TestPlatform))
 );

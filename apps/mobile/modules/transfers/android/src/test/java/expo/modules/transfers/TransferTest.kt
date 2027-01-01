@@ -1,9 +1,12 @@
 package expo.modules.transfers
 
+import java.io.IOException
 import java.io.InputStream
+import java.io.RandomAccessFile
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 import kotlinx.coroutines.CancellationException
@@ -129,6 +132,56 @@ class TransferTest {
     assertTrue(sent.zipWithNext().all { (a, b) -> a < b })
     assertThrows(IllegalArgumentException::class.java) {
       Range.patch(file, "https://example.org/", 0, file.length() + 1) {}
+    }
+  }
+
+  @Test fun cancellationDeletesOnlyTheNamedReservationAndSurvivesAnOfflineServer() {
+    val origin = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
+      server.soTimeout = 5000
+      val url = "http://127.0.0.1:" + server.localPort
+      val request = FutureTask {
+        server.accept().use { socket ->
+          socket.soTimeout = 5000
+          val reader = socket.getInputStream().bufferedReader()
+          val headers = generateSequence { reader.readLine() }.takeWhile { it.isNotEmpty() }.toList()
+          val response = "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n"
+          socket.getOutputStream().write(response.toByteArray())
+          headers
+        }
+      }
+      thread(isDaemon = true) { request.run() }
+      Range.cancel(url, "saved")
+      val headers = request.get(5, TimeUnit.SECONDS)
+      assertEquals("DELETE /api/uploads/saved HTTP/1.1", headers.first())
+      assertTrue(headers.contains("x-carryall: 1"))
+      url
+    }
+    Range.cancel(origin, "offline")
+  }
+
+  @Test fun cancellationInterruptsAnActiveRequestBody() {
+    val file = folder.newFile()
+    RandomAccessFile(file, "rw").use { it.setLength(32L * 1024 * 1024) }
+    ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
+      server.soTimeout = 5000
+      val streaming = CountDownLatch(1)
+      val call = Range.patch(file, "http://127.0.0.1:" + server.localPort, 1, file.length()) {
+        if (it in 1 until file.length()) streaming.countDown()
+      }
+      val sending = FutureTask {
+        assertThrows(IOException::class.java) { call.execute().close() }
+      }
+      thread(isDaemon = true) { sending.run() }
+      server.accept().use { socket ->
+        socket.soTimeout = 5000
+        val reader = socket.getInputStream().bufferedReader()
+        while (!reader.readLine().isNullOrEmpty()) {}
+        assertTrue(reader.read() >= 0)
+        assertTrue(streaming.await(5, TimeUnit.SECONDS))
+        call.cancel()
+        sending.get(5, TimeUnit.SECONDS)
+        assertTrue(call.isCanceled())
+      }
     }
   }
 
