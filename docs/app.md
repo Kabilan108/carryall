@@ -26,7 +26,7 @@ Build this first. From Android's share menu, send a link, text or a batch of fil
 
 Download the first APK from the Carryall web page. Once installed, Carryall can also open an APK in Android's installer. Android asks for confirmation.
 
-Publish signed releases with `carry put --update carryall-app --keep`. Check for updates without downloading the APK. The ETag on `/carryall-app/latest` identifies the bytes. Release metadata ties that hash to an Android version code. Offer only newer builds. Check the downloaded hash, package ID, version code and signing certificate before opening the installer. Preserve local data across updates.
+Publish signed releases with `carry put --update carryall-app --keep`. Name each file `carryall-<version code>.apk`, such as `carryall-12.apk`. Check for updates without downloading the APK. The app reads the version code from the newest version's name and offers it only when it is newer and the ETag on `/carryall-app/latest` is that version's SHA-256. Development builds never offer updates. Dismissing an update hides that build until the app restarts. Check the downloaded hash, package ID, version code and signing certificate before opening the installer. Preserve local data across updates.
 
 ## Implementation and checks
 

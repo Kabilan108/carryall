@@ -1,4 +1,6 @@
 import type { App } from "@carryall/client/state/app";
+import type { Release } from "@carryall/client/state/updates";
+import { Installed } from "@carryall/client/state/updates";
 import type { Entry } from "@carryall/client/view/listing";
 import { sentLabel } from "@carryall/client/view/sizes";
 import { Effect, Schema } from "effect";
@@ -15,23 +17,24 @@ import {
   View,
 } from "react-native";
 
-import type { DownloadMode } from "./download-request.ts";
+import type { DownloadMode, DownloadRequest } from "./download-request.ts";
 import {
   canRetry,
   downloadRequest,
   Progress,
   Result,
+  updateRequest,
 } from "./download-request.ts";
 import { fonts, useTheme } from "./theme.ts";
+import { UpdateBanner } from "./update-banner.tsx";
 
 interface Downloads {
   readonly addListener: (
     name: "onProgress",
     listener: (event: typeof Progress.Type) => void
   ) => EventSubscription;
-  readonly download: (
-    request: ReturnType<typeof downloadRequest>
-  ) => Promise<string>;
+  readonly download: (request: DownloadRequest) => Promise<string>;
+  readonly installed: () => Installed;
   readonly cancel: (id: number) => Promise<void>;
 }
 
@@ -42,7 +45,10 @@ let nextId = 0;
 const problems = {
   invalid: "This file has an invalid name or download address.",
   busy: "Another download is in progress.",
-  package: "You can save or share APK files. Carryall can’t open them yet.",
+  package:
+    "This APK is invalid, or it doesn’t work with this device or the installed app.",
+  permission:
+    "Allow Carryall to install apps in Android’s settings, then come back and try again.",
   noApp: "No app on this device can handle this file.",
   mismatch: "The downloaded file didn’t match the selected version. Try again.",
   missing: "This version is no longer available.",
@@ -65,7 +71,7 @@ const cancel = (id: number) => {
 
 const report = (
   result: typeof Result.Type,
-  mode: DownloadMode,
+  mode: DownloadRequest["mode"],
   retry: () => void
 ) => {
   if (result === "done" && mode === "save") {
@@ -153,7 +159,19 @@ const DownloadProgress = ({ pending }: { readonly pending: Pending }) => {
   );
 };
 
-export const useDownloads = ({ origin }: App) => {
+const readInstalled = () => {
+  try {
+    const installed = downloads.installed();
+
+    return Schema.is(Installed)(installed) ? installed : null;
+  } catch {
+    return null;
+  }
+};
+
+export const useDownloads = (app: App) => {
+  const { origin } = app;
+  const [installed] = useState(readInstalled);
   const active = useRef<number | null>(null);
   const mounted = useRef(false);
   const [pending, setPending] = useState<Pending | null>(null);
@@ -182,55 +200,68 @@ export const useDownloads = ({ origin }: App) => {
     };
   }, []);
 
-  const onAction = useCallback(
-    function attempt(mode: DownloadMode, entry: Entry) {
-      if (
-        !mounted.current ||
-        active.current !== null ||
-        entry.item.kind === "link"
-      ) {
-        return;
-      }
+  const start = useCallback(function attempt(
+    requestFor: (id: number) => DownloadRequest
+  ) {
+    if (!mounted.current || active.current !== null) {
+      return;
+    }
 
-      nextId += 1;
-      const id = nextId;
-      active.current = id;
-      setPending({
-        id,
-        name: entry.version.fileName,
-        size: entry.version.size,
-        bytes: 0,
-        stage: "download",
-      });
+    nextId += 1;
+    const id = nextId;
+    const request = requestFor(id);
+    active.current = id;
+    setPending({
+      id,
+      name: request.fileName,
+      size: request.size,
+      bytes: 0,
+      stage: "download",
+    });
 
-      Effect.runFork(
-        Effect.tryPromise(() =>
-          downloads.download(downloadRequest(origin, id, mode, entry))
-        ).pipe(
-          Effect.flatMap(Schema.decodeUnknownEffect(Result)),
-          Effect.orElseSucceed(() => "failed" as const),
-          Effect.tap((result) =>
-            Effect.sync(() => {
-              if (active.current !== id) {
-                return;
-              }
+    Effect.runFork(
+      Effect.tryPromise(() => downloads.download(request)).pipe(
+        Effect.flatMap(Schema.decodeUnknownEffect(Result)),
+        Effect.orElseSucceed(() => "failed" as const),
+        Effect.tap((result) =>
+          Effect.sync(() => {
+            if (active.current !== id) {
+              return;
+            }
 
-              active.current = null;
-              setPending(null);
+            active.current = null;
+            setPending(null);
 
-              report(result, mode, () => {
-                attempt(mode, entry);
-              });
-            })
-          )
+            report(result, request.mode, () => {
+              attempt(requestFor);
+            });
+          })
         )
-      );
+      )
+    );
+  }, []);
+
+  const onAction = useCallback(
+    (mode: DownloadMode, entry: Entry) => {
+      if (entry.item.kind !== "link") {
+        start((id) => downloadRequest(origin, id, mode, entry));
+      }
     },
-    [origin]
+    [origin, start]
+  );
+
+  const onUpdate = useCallback(
+    (release: Release) => {
+      start((id) => updateRequest(origin, id, release));
+    },
+    [origin, start]
   );
 
   return {
     onAction,
+    update: installed && (
+      <UpdateBanner app={app} installed={installed} onUpdate={onUpdate} />
+    ),
     overlay: pending && <DownloadProgress key={pending.id} pending={pending} />,
   };
 };

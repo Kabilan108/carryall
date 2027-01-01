@@ -26,6 +26,7 @@ import type { Platform } from "./platform.ts";
 import type { Answer } from "./search.ts";
 import { createSearch } from "./search.ts";
 import { createTransfers } from "./transfers.ts";
+import { createUpdates } from "./updates.ts";
 
 export interface Selection {
   readonly id: ItemId | null;
@@ -366,6 +367,7 @@ export const createApp = (platform: Platform) => {
   return {
     ...items,
     ...transfers,
+    ...createUpdates(runtime, items, origin),
     contents,
     contentsOf,
     copyLink,

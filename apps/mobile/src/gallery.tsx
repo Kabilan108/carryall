@@ -165,9 +165,10 @@ const GalleryBody = ({ app }: { readonly app: App }) => {
 interface GalleryProps {
   readonly app: App;
   readonly onAdd: () => void;
+  readonly update?: ReactNode;
 }
 
-export const Gallery = ({ app, onAdd }: GalleryProps): ReactNode => {
+export const Gallery = ({ app, onAdd, update }: GalleryProps): ReactNode => {
   const c = useTheme();
   const { top, left, right } = useSafeAreaInsets();
   const [height, setHeight] = useState(Number.POSITIVE_INFINITY);
@@ -212,6 +213,7 @@ export const Gallery = ({ app, onAdd }: GalleryProps): ReactNode => {
       >
         {height >= 160 && <Header app={app} />}
         {height >= 220 && <Filters app={app} />}
+        {height >= 300 && update}
         {notice && !open && (
           <Text
             accessibilityLiveRegion="polite"

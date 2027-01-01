@@ -70,8 +70,9 @@ it("accepts only known progress stages and native results", () => {
   assert.isFalse(Schema.is(Result)("unknown"));
 });
 
-it("offers another attempt for transfer, storage and verification failures", () => {
+it("offers another attempt for permission, transfer, storage and verification failures", () => {
   assert.deepStrictEqual(Result.literals.filter(canRetry), [
+    "permission",
     "mismatch",
     "full",
     "saveFailed",
