@@ -28,6 +28,19 @@ describe("formatted files", () => {
     assert.include(html, "checked");
   });
 
+  it("say when only part of a Markdown file is shown", () => {
+    const html = renderToStaticMarkup(
+      <Formatted
+        complete={false}
+        fallback={null}
+        format="markdown"
+        text="# Cut"
+      />
+    );
+
+    assert.include(html, "Only part of this file is shown");
+  });
+
   it("fall back to the text when a table can’t be read", () => {
     const html = renderToStaticMarkup(
       <Formatted complete fallback="as text" format="csv" text={"a\0b"} />

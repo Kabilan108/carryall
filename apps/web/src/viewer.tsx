@@ -16,7 +16,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { iconButton, Modal } from "./controls.tsx";
 import { DownloadButton } from "./details.tsx";
-import { Formatted } from "./formatted.tsx";
+import { Formatted, PartialNote } from "./formatted.tsx";
 import { useApp } from "./hooks.ts";
 import { Player } from "./media.tsx";
 import { Highlight, isTall } from "./picture.tsx";
@@ -85,11 +85,7 @@ const TextPage = ({
     <pre className="bg-panel rounded-md p-5 font-mono text-[13px]/5 wrap-anywhere whitespace-pre-wrap">
       {children}
     </pre>
-    {partial && (
-      <p className="text-dim mt-3">
-        Only part of this file is shown. Download it to read the rest.
-      </p>
-    )}
+    {partial && <PartialNote />}
   </div>
 );
 

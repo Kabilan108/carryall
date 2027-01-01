@@ -28,6 +28,8 @@ const mostAtFirst = 9;
 
 const shownAtFirst = 7;
 
+const rowsInView = 8;
+
 const deepestIndent = 8;
 
 const noFolders: ReadonlySet<string> = new Set();
@@ -186,7 +188,9 @@ export const ContentsList = ({
       </div>
       <ul
         className={`scroll-thin min-h-0 [scrollbar-gutter:stable] py-1 ${short ? "shrink-0 overflow-hidden" : "overflow-y-auto overscroll-contain"}`}
-        data-scrolls={fixed && !short ? "" : undefined}
+        data-scrolls={
+          fixed && !short && rows.length > rowsInView ? "" : undefined
+        }
         key={String(short)}
       >
         {(short ? rows.slice(0, shownAtFirst) : rows).map((shown) => (

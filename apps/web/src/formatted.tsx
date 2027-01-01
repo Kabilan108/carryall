@@ -76,6 +76,12 @@ const components: Components = {
   ),
 };
 
+export const PartialNote = (): ReactNode => (
+  <p className="text-dim mt-3">
+    Only part of this file is shown. Download it to read the rest.
+  </p>
+);
+
 interface FormattedProps {
   readonly complete: boolean;
   readonly fallback: ReactNode;
@@ -100,13 +106,20 @@ export const Formatted = ({
   );
 
   if (format === "markdown") {
-    return (
-      <div
-        className={`markdown ${start ? "p-4" : "bg-panel mx-auto w-full max-w-[760px] self-start rounded-md p-8 text-[15px]/6 max-[700px]:p-5"}`}
-      >
-        <Markdown components={components} remarkPlugins={[remarkGfm]}>
-          {text}
-        </Markdown>
+    const formatted = (
+      <Markdown components={components} remarkPlugins={[remarkGfm]}>
+        {text}
+      </Markdown>
+    );
+
+    return start ? (
+      <div className="markdown p-4">{formatted}</div>
+    ) : (
+      <div className="mx-auto w-full max-w-[760px] self-start">
+        <div className="markdown bg-panel rounded-md p-8 text-[15px]/6 max-[700px]:p-5">
+          {formatted}
+        </div>
+        {!complete && <PartialNote />}
       </div>
     );
   }

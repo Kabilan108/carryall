@@ -45,7 +45,7 @@ const byExtension: readonly (readonly [FileType, RegExp])[] = [
   ["model", /\.(?:stl|3mf|obj|step|stp|glb|gltf|blend)$/iu],
   [
     "text",
-    /\.(?:md|txt|log|json|jsonl|ya?ml|toml|csv|tsv|xml|html?|css|tsx?|jsx?|py|rs|go|nix|sh|sql|ini|conf|diff|patch|lua|svelte|vue)$/iu,
+    /\.(?:md|markdown|txt|log|json|jsonl|ya?ml|toml|csv|tsv|xml|html?|css|tsx?|jsx?|py|rs|go|nix|sh|sql|ini|conf|diff|patch|lua|svelte|vue)$/iu,
   ],
 ];
 

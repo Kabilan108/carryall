@@ -48,6 +48,12 @@ describe("tables", () => {
     assert.deepStrictEqual([table?.rows.length, table?.total], [1000, 1500]);
   });
 
+  it("give up when one wide row would fill the page with empty cells", () => {
+    const text = `a\n${"1\n".repeat(900)}${",".repeat(5000)}\n`;
+
+    assert.isNull(readTable(text, ",", true));
+  });
+
   it("refuse files that are not text", () => {
     assert.isNull(readTable("a,b\n\0,1", ",", true));
     assert.isNull(readTable("", ",", true));

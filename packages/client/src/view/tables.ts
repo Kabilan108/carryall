@@ -11,6 +11,8 @@ export interface Table {
 
 const mostRows = 1000;
 
+const mostCells = 50_000;
+
 const readRows = (text: string, separator: string): readonly string[][] => {
   const rows: string[][] = [];
   let row: string[] = [];
@@ -79,16 +81,20 @@ export const readTable = (
   }
 
   const rows = complete ? body : body.slice(0, -1);
-
+  const first = rows.slice(0, mostRows);
   let width = head.length;
 
-  for (const row of rows) {
+  for (const row of first) {
     width = Math.max(width, row.length);
   }
 
-  const shown = rows
-    .slice(0, mostRows)
-    .map((row) => Array.from({ length: width }, (_, at) => row[at] ?? ""));
+  if (width * (first.length + 1) > mostCells) {
+    return null;
+  }
+
+  const shown = first.map((row) =>
+    Array.from({ length: width }, (_, at) => row[at] ?? "")
+  );
 
   const columns = Array.from({ length: width }, (_, at) => {
     const cells = shown.map((row) => row[at] ?? "");
