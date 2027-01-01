@@ -2,6 +2,7 @@ import type { Chosen } from "@carryall/client/state/app";
 import { plural } from "@carryall/client/view/days";
 import type { TextFormat } from "@carryall/client/view/files";
 import { formatOf, nameOf } from "@carryall/client/view/files";
+import { sheetText } from "@carryall/client/view/sheets";
 import { readTable } from "@carryall/client/view/tables";
 import type { Table } from "@carryall/client/view/tables";
 import { useAtomValue } from "@effect/atom-react";
@@ -13,6 +14,7 @@ import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
 import { useApp } from "./hooks.ts";
+import { Sheet } from "./sheet.tsx";
 
 const side = (numeric: boolean): string =>
   numeric ? "text-right" : "text-left";
@@ -176,7 +178,7 @@ export const FormattedStart = ({
         {AsyncResult.isSuccess(text) && (
           <Formatted
             complete={version.size <= app.textPreviewBytes}
-            fallback={fallback}
+            fallback={<Sheet>{sheetText(text.value.slice(0, 2048))}</Sheet>}
             format={format}
             start
             text={text.value}
