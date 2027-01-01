@@ -3,6 +3,8 @@ import { closeCrop } from "@carryall/client/view/crop";
 import { plural } from "@carryall/client/view/days";
 import { versionNote } from "@carryall/client/view/expiry";
 import {
+  formatOf,
+  hasContents,
   hasVersions,
   linksOf,
   nameOf,
@@ -45,6 +47,7 @@ import {
   useTimeAgo,
 } from "./details.tsx";
 import { DeviceName, MachineTabs, SenderToggles } from "./filters.tsx";
+import { FormattedStart } from "./formatted.tsx";
 import type { Layout, ListStyle } from "./hooks.ts";
 import { useApp, useEscape, useListStyle } from "./hooks.ts";
 import { Days, Placeholder, Trouble, Waiting } from "./list.tsx";
@@ -185,10 +188,6 @@ const Hero = ({
     );
   }
 
-  if (version.folder) {
-    return <ContentsList item={item} key={version.number} version={version} />;
-  }
-
   const picture =
     preview === "picture" && !match?.box ? (
       <Picture
@@ -207,9 +206,22 @@ const Hero = ({
       />
     );
 
-  return preview === "none" ? (
-    picture
-  ) : (
+  if (hasContents(item, version)) {
+    return (
+      <ContentsList
+        fallback={picture}
+        item={item}
+        key={version.number}
+        version={version}
+      />
+    );
+  }
+
+  if (preview === "none") {
+    return picture;
+  }
+
+  const button = (
     <button
       aria-label={`View ${nameOf(item, version)}`}
       className="block w-full rounded-md hover:brightness-110"
@@ -218,6 +230,17 @@ const Hero = ({
     >
       {picture}
     </button>
+  );
+
+  return match?.source !== "text" && formatOf(item, version) !== "plain" ? (
+    <FormattedStart
+      fallback={button}
+      item={item}
+      onView={onView}
+      version={version}
+    />
+  ) : (
+    button
   );
 };
 

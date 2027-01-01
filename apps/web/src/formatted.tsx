@@ -1,0 +1,181 @@
+import type { Chosen } from "@carryall/client/state/app";
+import { plural } from "@carryall/client/view/days";
+import type { TextFormat } from "@carryall/client/view/files";
+import { formatOf, nameOf } from "@carryall/client/view/files";
+import { readTable } from "@carryall/client/view/tables";
+import type { Table } from "@carryall/client/view/tables";
+import { useAtomValue } from "@effect/atom-react";
+import { AsyncResult } from "effect/reactivity";
+import type { ReactNode } from "react";
+import { useMemo } from "react";
+import type { Components } from "react-markdown";
+import Markdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+
+import { useApp } from "./hooks.ts";
+
+const side = (numeric: boolean): string =>
+  numeric ? "text-right" : "text-left";
+
+const TableView = ({
+  most,
+  table: { columns, rows },
+}: {
+  readonly most?: number;
+  readonly table: Table;
+}): ReactNode => (
+  <table className="w-full border-separate border-spacing-0">
+    <thead>
+      <tr>
+        {columns.map(({ name, numeric }, at) => (
+          <th
+            className={`border-edge bg-raise sticky top-0 max-w-[420px] border-b px-3 py-2 font-semibold ${side(numeric)}`}
+            key={`${at} ${name}`}
+          >
+            {name}
+          </th>
+        ))}
+      </tr>
+    </thead>
+    <tbody>
+      {rows.slice(0, most).map((cells, line) => (
+        <tr key={`${line} ${cells[0]}`}>
+          {columns.map(({ name, numeric }, at) => (
+            <td
+              className={`border-line max-w-[420px] border-b px-3 py-1.5 align-top ${most === undefined ? "wrap-break-word whitespace-pre-wrap" : "truncate"} ${side(numeric)}`}
+              key={`${at} ${name}`}
+            >
+              {cells[at]}
+            </td>
+          ))}
+        </tr>
+      ))}
+    </tbody>
+  </table>
+);
+
+const components: Components = {
+  a: ({ children, href = "" }) =>
+    /^(?:https?|mailto):/iu.test(href) ? (
+      <a
+        className="text-amber underline underline-offset-2"
+        href={href}
+        rel="noopener noreferrer"
+        target="_blank"
+      >
+        {children}
+      </a>
+    ) : (
+      <span>{children}</span>
+    ),
+  img: ({ alt = "" }) => <span className="text-dim">{alt}</span>,
+  table: ({ children }) => (
+    <div className="scroll-thin overflow-x-auto">
+      <table>{children}</table>
+    </div>
+  ),
+};
+
+interface FormattedProps {
+  readonly complete: boolean;
+  readonly fallback: ReactNode;
+  readonly format: TextFormat;
+  readonly start?: boolean;
+  readonly text: string;
+}
+
+export const Formatted = ({
+  complete,
+  fallback,
+  format,
+  start = false,
+  text,
+}: FormattedProps): ReactNode => {
+  const table = useMemo(
+    () =>
+      format === "csv" || format === "tsv"
+        ? readTable(text, format === "csv" ? "," : "\t", complete)
+        : null,
+    [complete, format, text]
+  );
+
+  if (format === "markdown") {
+    return (
+      <div
+        className={`markdown ${start ? "p-4" : "bg-panel mx-auto w-full max-w-[760px] self-start rounded-md p-8 text-[15px]/6 max-[700px]:p-5"}`}
+      >
+        <Markdown components={components} remarkPlugins={[remarkGfm]}>
+          {text}
+        </Markdown>
+      </div>
+    );
+  }
+
+  if (table === null) {
+    return fallback;
+  }
+
+  return start ? (
+    <>
+      <TableView most={5} table={table} />
+      {table.total !== null && (
+        <p className="text-note text-dim mt-auto px-3 py-2">
+          {plural(table.total, "row")}
+        </p>
+      )}
+    </>
+  ) : (
+    <div className="bg-panel mx-auto w-fit min-w-[min(720px,100%)] self-start rounded-md">
+      <TableView table={table} />
+      {table.rows.length !== table.total && (
+        <p className="text-dim px-3 py-2">
+          Only the first {plural(table.rows.length, "row")} are shown. Download
+          the file to see the rest.
+        </p>
+      )}
+    </div>
+  );
+};
+
+export const FormattedStart = ({
+  fallback,
+  item,
+  onView,
+  version,
+}: Chosen & {
+  readonly fallback: ReactNode;
+  readonly onView: () => void;
+}): ReactNode => {
+  const app = useApp();
+  const format = formatOf(item, version);
+
+  const text = useAtomValue(
+    format === "markdown" ? app.firstLines(version) : app.textPreview(version)
+  );
+
+  if (AsyncResult.isFailure(text)) {
+    return fallback;
+  }
+
+  return (
+    <div className="bg-well relative h-[236px] overflow-hidden rounded-md hover:brightness-110">
+      <div className="flex h-full flex-col" inert>
+        {AsyncResult.isSuccess(text) && (
+          <Formatted
+            complete={version.size <= app.textPreviewBytes}
+            fallback={fallback}
+            format={format}
+            start
+            text={text.value}
+          />
+        )}
+      </div>
+      <button
+        aria-label={`View ${nameOf(item, version)}`}
+        className="absolute inset-0 rounded-md focus-visible:-outline-offset-2"
+        onClick={onView}
+        type="button"
+      />
+    </div>
+  );
+};

@@ -211,6 +211,26 @@ export const previewOf = (item: Item, version: Version): Preview => {
     : "none";
 };
 
+export const hasContents = (item: Item, version: Version): boolean => {
+  const type = typeOf(item, version);
+
+  return type === "archive" || type === "folder";
+};
+
+export type TextFormat = "csv" | "markdown" | "plain" | "tsv";
+
+const formats: readonly (readonly [TextFormat, RegExp])[] = [
+  ["csv", /\.csv$/iu],
+  ["markdown", /\.(?:md|markdown)$/iu],
+  ["tsv", /\.tsv$/iu],
+];
+
+export const formatOf = (item: Item, version: Version): TextFormat =>
+  typeOf(item, version) === "text" && version.size > 0
+    ? (formats.find(([, pattern]) => pattern.test(version.fileName))?.[0] ??
+      "plain")
+    : "plain";
+
 export interface FileLink {
   readonly label: string | null;
   readonly url: string;

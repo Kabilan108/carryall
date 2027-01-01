@@ -1,42 +1,55 @@
 import type { Chosen } from "@carryall/client/state/app";
 import type { Region } from "@carryall/client/view/crop";
-import type { Preview } from "@carryall/client/view/files";
-import { nameOf, pictureOf, previewOf } from "@carryall/client/view/files";
+import type { Preview, TextFormat } from "@carryall/client/view/files";
+import {
+  formatOf,
+  nameOf,
+  pictureOf,
+  previewOf,
+} from "@carryall/client/view/files";
 import type { Match, Version } from "@carryall/contracts/domain";
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
 import { ChevronLeft, ChevronRight, X } from "lucide-react";
 import type { ReactNode } from "react";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { iconButton, Modal } from "./controls.tsx";
 import { DownloadButton } from "./details.tsx";
+import { Formatted } from "./formatted.tsx";
 import { useApp } from "./hooks.ts";
 import { Player } from "./media.tsx";
-import { Highlight } from "./picture.tsx";
+import { Highlight, isTall } from "./picture.tsx";
 
 const FullPicture = ({
   box,
+  fits,
   label,
   src,
 }: {
   readonly box: Region | null;
+  readonly fits: boolean;
   readonly label: string;
   readonly src: string;
-}): ReactNode => (
-  <span className="relative m-auto block w-fit">
-    <img
-      alt={label}
-      className="bg-well block h-auto max-h-none max-w-full rounded-md"
-      key={src}
-      onLoad={({ currentTarget }) => {
-        currentTarget.nextElementSibling?.scrollIntoView({ block: "center" });
-      }}
-      src={src}
-    />
-    {box && <Highlight box={box} />}
-  </span>
-);
+}): ReactNode => {
+  const [tall, setTall] = useState(false);
+
+  return (
+    <span className="relative m-auto block w-fit">
+      <img
+        alt={label}
+        className={`bg-well block h-auto max-w-full rounded-md ${fits && !tall ? "max-h-[100cqh]" : "max-h-none"}`}
+        key={src}
+        onLoad={({ currentTarget }) => {
+          setTall(isTall(currentTarget));
+          currentTarget.nextElementSibling?.scrollIntoView({ block: "center" });
+        }}
+        src={src}
+      />
+      {box && <Highlight box={box} />}
+    </span>
+  );
+};
 
 const Mark = ({ children }: { readonly children: ReactNode }): ReactNode => {
   const ref = useRef<HTMLElement>(null);
@@ -80,19 +93,38 @@ const TextPage = ({
   </div>
 );
 
-const StartOfText = ({ version }: { readonly version: Version }): ReactNode => {
+const StartOfText = ({
+  format,
+  version,
+}: {
+  readonly format: TextFormat;
+  readonly version: Version;
+}): ReactNode => {
   const app = useApp();
+  const result = useAtomValue(app.textPreview(version));
+  const partial = version.size > app.textPreviewBytes;
 
-  const text = AsyncResult.match(useAtomValue(app.textPreview(version)), {
+  const text = AsyncResult.match(result, {
     onFailure: () => "This file can’t be shown right now.",
     onInitial: () => "Loading",
     onSuccess: ({ value }) => value,
   });
 
-  return (
-    <TextPage partial={version.size > app.textPreviewBytes}>
+  const plain = (
+    <TextPage partial={partial}>
       {version.size === 0 ? "This file is empty." : text}
     </TextPage>
+  );
+
+  return format !== "plain" && AsyncResult.isSuccess(result) ? (
+    <Formatted
+      complete={!partial}
+      fallback={plain}
+      format={format}
+      text={text}
+    />
+  ) : (
+    plain
   );
 };
 
@@ -106,7 +138,7 @@ const TextAroundMatch = ({
   );
 
   return AsyncResult.match(text, {
-    onFailure: () => <StartOfText version={version} />,
+    onFailure: () => <StartOfText format="plain" version={version} />,
     onInitial: () => <TextPage partial={false}>Loading</TextPage>,
     onSuccess: ({ value: { after, before, hit, partial } }) => (
       <TextPage partial={partial}>
@@ -120,11 +152,13 @@ const TextAroundMatch = ({
 
 const Contents = ({
   chosen: { item, version },
+  format,
   match,
   page,
   preview,
 }: {
   readonly chosen: Chosen;
+  readonly format: TextFormat;
   readonly match: Match | null;
   readonly page: number;
   readonly preview: Preview;
@@ -135,7 +169,7 @@ const Contents = ({
     return match?.source === "text" ? (
       <TextAroundMatch item={item} version={version} words={words} />
     ) : (
-      <StartOfText version={version} />
+      <StartOfText format={format} version={version} />
     );
   }
 
@@ -162,6 +196,7 @@ const Contents = ({
   ) : (
     <FullPicture
       box={onThisPage ? (match?.box ?? null) : null}
+      fits={preview === "picture" && !match?.box}
       label={
         preview === "pages"
           ? `${nameOf(item, version)}, page ${page}`
@@ -170,6 +205,12 @@ const Contents = ({
       src={src}
     />
   );
+};
+
+const formattedNames: Readonly<Record<Exclude<TextFormat, "plain">, string>> = {
+  csv: "Table",
+  markdown: "Formatted",
+  tsv: "Table",
 };
 
 export const Viewer = ({
@@ -188,6 +229,9 @@ export const Viewer = ({
   const { item, version } = chosen;
   const preview = previewOf(item, version);
   const pages = preview === "pages" ? (version.pageCount ?? 1) : 1;
+  const [asWritten, setAsWritten] = useState(false);
+
+  const format = match?.source === "text" ? "plain" : formatOf(item, version);
 
   const turn = (by: number) => {
     const next = page + by;
@@ -199,12 +243,12 @@ export const Viewer = ({
 
   return (
     <Modal
-      className="size-full max-h-none max-w-none bg-[#0d0e0f]"
+      className="m-auto h-[min(880px,calc(100dvh-64px))] max-h-none w-[min(1120px,calc(100vw-64px))] max-w-none overflow-hidden rounded-xl bg-[#0d0e0f] shadow-[0_16px_64px_#000a] max-[700px]:m-0 max-[700px]:size-full max-[700px]:rounded-none"
       label={nameOf(item, version)}
       onClose={onClose}
     >
       <div
-        className="grid h-dvh grid-rows-[auto_minmax(0,1fr)]"
+        className="grid h-full grid-rows-[auto_minmax(0,1fr)]"
         onKeyDown={({ key }) => {
           if (key === "ArrowLeft") {
             turn(-1);
@@ -255,15 +299,36 @@ export const Viewer = ({
               </button>
             </span>
           )}
+          {format !== "plain" && (
+            <span className="bg-panel flex rounded-lg p-0.5">
+              {[false, true].map((each) => (
+                <button
+                  aria-pressed={asWritten === each}
+                  className="text-dim aria-pressed:bg-raise aria-pressed:text-ink h-9 rounded-md px-3 font-medium max-[700px]:h-11"
+                  key={String(each)}
+                  onClick={() => {
+                    setAsWritten(each);
+                  }}
+                  type="button"
+                >
+                  {each ? "Text" : formattedNames[format]}
+                </button>
+              ))}
+            </span>
+          )}
           <DownloadButton
             className="h-10 max-[700px]:hidden"
             item={item}
             version={version}
           />
         </div>
-        <div className="scroll-thin flex overflow-auto p-4" key={page}>
+        <div
+          className="scroll-thin @container-size flex overflow-auto p-4"
+          key={page}
+        >
           <Contents
             chosen={chosen}
+            format={asWritten ? "plain" : format}
             match={match}
             page={page}
             preview={preview}

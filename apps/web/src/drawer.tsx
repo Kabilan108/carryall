@@ -1,6 +1,8 @@
 import { versionDate } from "@carryall/client/view/expiry";
 import {
   downloadLabel,
+  formatOf,
+  hasContents,
   nameOf,
   newestFirst,
   previewOf,
@@ -25,6 +27,7 @@ import {
   useTimeAgo,
 } from "./details.tsx";
 import { DeviceName } from "./filters.tsx";
+import { FormattedStart } from "./formatted.tsx";
 import { useAfter, useApp, useEscape } from "./hooks.ts";
 import { Player } from "./media.tsx";
 import { Picture } from "./picture.tsx";
@@ -141,10 +144,30 @@ const BigPreview = ({ entry }: { readonly entry: Entry }): ReactNode => {
   const { item, version } = entry;
   const preview = previewOf(item, version);
 
-  if (version.folder) {
+  if (hasContents(item, version)) {
     return (
-      <div className="mb-4">
-        <ContentsList item={item} key={version.number} version={version} />
+      <div className="mb-4 empty:hidden">
+        <ContentsList
+          fallback={null}
+          item={item}
+          key={version.number}
+          version={version}
+        />
+      </div>
+    );
+  }
+
+  if (formatOf(item, version) !== "plain") {
+    return (
+      <div className="mb-4 empty:hidden">
+        <FormattedStart
+          fallback={null}
+          item={item}
+          onView={() => {
+            viewEntry(entry);
+          }}
+          version={version}
+        />
       </div>
     );
   }

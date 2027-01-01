@@ -1,4 +1,5 @@
 import type { App } from "@carryall/client/state/app";
+import { previewOf } from "@carryall/client/view/files";
 import { findItem, isTarget } from "@carryall/client/view/listing";
 import {
   useAtom,
@@ -85,7 +86,12 @@ const CurrentView = (): ReactNode => {
     ({ number }) => number === target?.version
   );
 
-  const gone = screen === "view" && revision !== null && !version;
+  const viewable =
+    item !== null &&
+    version !== undefined &&
+    previewOf(item, version) !== "none";
+
+  const gone = screen === "view" && revision !== null && !viewable;
 
   useEffect(() => {
     if (gone) {
@@ -95,8 +101,7 @@ const CurrentView = (): ReactNode => {
 
   return (
     screen === "view" &&
-    item &&
-    version && (
+    viewable && (
       <Viewer
         chosen={{ item, version }}
         match={places.find(isTarget(target))?.match ?? null}
