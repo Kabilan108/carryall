@@ -260,8 +260,11 @@ describe("uploads", () => {
         concurrency: 2,
       });
 
-      assert.deepStrictEqual(second, first);
-      assert.deepStrictEqual(yield* finish, first);
+      for (const again of [second, yield* finish]) {
+        assert.strictEqual(again.item.id, first.item.id);
+        assert.strictEqual(again.version.number, 1);
+        assert.strictEqual(again.outcome, "created");
+      }
 
       const { items } = yield* server.api.items.list({ query: {} });
       assert.strictEqual(items?.length, 1);

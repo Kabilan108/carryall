@@ -8,7 +8,15 @@ import { Effect, FileSystem, Option } from "effect";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import type { Line } from "./support.ts";
-import { Bench, Described, hashOf, Put, reportedBy, write } from "./support.ts";
+import {
+  Bench,
+  Described,
+  hashOf,
+  Put,
+  rename,
+  reportedBy,
+  write,
+} from "./support.ts";
 
 const megabyte = 1_000_000;
 
@@ -163,25 +171,25 @@ layer(Bench.layer, { excludeTestServices: true })("carry put again", (it) => {
     }).pipe(Effect.scoped)
   );
 
-  it.effect(
-    "returns the item an unseen --as made, even with more versions",
-    () =>
-      Effect.gen(function* test() {
-        const { json, line: open } = yield* Bench;
-        const line = yield* open;
-        const bytes = Buffer.alloc(2 * megabyte, 9);
-        const args = ["put", "made.bin", "--as", "made"];
-        yield* write("made.bin", bytes);
-        yield* killDuring(line, args, megabyte);
-        const { id } = yield* finishUnseen(bytes);
-        yield* write("later.bin", "later contents");
-        yield* json(Described, ["put", "later.bin", "--update", "made"]);
-        const described = yield* json(Put, args, line);
+  it.effect("returns the item an unseen --as made, even after changes", () =>
+    Effect.gen(function* test() {
+      const { json, line: open } = yield* Bench;
+      const line = yield* open;
+      const bytes = Buffer.alloc(2 * megabyte, 9);
+      const args = ["put", "made.bin", "--as", "made"];
+      yield* write("made.bin", bytes);
+      yield* killDuring(line, args, megabyte);
+      const { id } = yield* finishUnseen(bytes);
+      yield* write("later.bin", "later contents");
+      yield* json(Described, ["put", "later.bin", "--update", "made"]);
+      yield* rename(id, "renamed");
+      const described = yield* json(Put, args, line);
 
-        assert.strictEqual(described.id, id);
-        assert.strictEqual(described.version, 1);
-        assert.strictEqual(described.outcome, "created");
-      }).pipe(Effect.scoped)
+      assert.strictEqual(described.id, id);
+      assert.strictEqual(described.alias, "renamed");
+      assert.strictEqual(described.version, 1);
+      assert.strictEqual(described.outcome, "created");
+    }).pipe(Effect.scoped)
   );
 
   it.effect("reports what an unseen --update did", () =>

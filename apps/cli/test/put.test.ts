@@ -1,11 +1,16 @@
-import { Carryall } from "@carryall/client/api";
-import { Alias, ItemId } from "@carryall/contracts/domain";
-import { BunHttpClient } from "@effect/platform-bun";
 import { assert, layer } from "@effect/vitest";
-import { Clock, Effect, FileSystem, Layer } from "effect";
+import { Clock, Effect, FileSystem } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import { Bench, Described, Put, read, reportedBy, write } from "./support.ts";
+import {
+  Bench,
+  Described,
+  Put,
+  read,
+  rename,
+  reportedBy,
+  write,
+} from "./support.ts";
 
 const today = Clock.currentTimeMillis.pipe(
   Effect.map((now) =>
@@ -108,22 +113,10 @@ layer(Bench.layer, { excludeTestServices: true })("carry put", (it) => {
 
   it.effect("doesn't suggest --update when a web link has the name", () =>
     Effect.gen(function* test() {
-      const { json, url } = yield* Bench;
+      const { json } = yield* Bench;
       const { id } = yield* json(Described, ["put", "https://example.com/x"]);
 
-      yield* Effect.gen(function* rename() {
-        const { items } = yield* Carryall;
-
-        yield* items.update({
-          params: { id: ItemId.make(id) },
-          payload: { alias: Alias.make("site") },
-        });
-      }).pipe(
-        Effect.provide(
-          Carryall.layer(url).pipe(Layer.provide(BunHttpClient.layer))
-        )
-      );
-
+      yield* rename(id, "site");
       yield* write("site.txt", "site");
       const taken = yield* reportedBy(["put", "site.txt", "--as", "site"]);
       const update = yield* reportedBy(["put", "site.txt", "--update", "site"]);

@@ -233,9 +233,9 @@ const putFile = Effect.fn("putFile")(function* putFile(options: PutOptions) {
 
       const stands =
         version.sha256 === (yield* contents) &&
-        (!("alias" in target) || item.alias === target.alias) &&
         (Option.isSome(options.as) ||
-          version.number === newestVersion(item).number);
+          (version.number === newestVersion(item).number &&
+            (!("alias" in target) || item.alias === target.alias)));
 
       return stands ? uploaded : null;
     },
