@@ -11,14 +11,13 @@ import {
 import type { Entry } from "@carryall/client/view/listing";
 import type { ItemId } from "@carryall/contracts/domain";
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
-import { ChevronDown, Eye, X } from "lucide-react";
+import { ChevronDown, Eye, Trash2, X } from "lucide-react";
 import type { ComponentProps, ReactNode, RefObject } from "react";
 import { useEffect, useRef, useState } from "react";
 
 import { ContentsList } from "./contents.tsx";
 import { iconButton, Modal, quiet, SenderName } from "./controls.tsx";
 import {
-  DeleteButton,
   DownloadButton,
   FolderNote,
   KeepSwitch,
@@ -210,21 +209,31 @@ const Details = ({ entry }: { readonly entry: Entry }): ReactNode => {
       {item.versions.length > 1 && <DrawerVersions {...entry} />}
       <Links item={item} version={version} />
       <FolderNote version={version} />
-      <div className="mt-4">
+      <div className="mt-4 [&>button]:border-b-0">
         <KeepSwitch item={item} version={version} />
       </div>
-      <DeleteButton item={item} version={version} />
     </>
   );
 };
 
 const Actions = ({ entry }: { readonly entry: Entry }): ReactNode => {
   const { item, version } = entry;
+  const ask = useAtomSet(useApp().deleting);
   const preview = previewOf(item, version);
   const type = typeOf(item, version);
 
   return (
     <div className="border-line flex shrink-0 gap-2.5 border-t px-4 pt-3 pb-[max(16px,env(safe-area-inset-bottom))]">
+      <button
+        aria-label="Delete"
+        className="bg-danger/12 text-danger hover:bg-danger/20 grid size-12 shrink-0 place-items-center rounded-lg"
+        onClick={() => {
+          ask({ item, version });
+        }}
+        type="button"
+      >
+        <Trash2 aria-hidden className="size-5" />
+      </button>
       {(preview === "pages" || preview === "picture" || preview === "text") && (
         <button
           className={`${quiet} flex-1`}
