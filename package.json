@@ -18,6 +18,7 @@
   },
   "type": "module",
   "scripts": {
+    "dev": "bun apps/server/dev/main.ts",
     "check": "bun run typecheck && bun run lint && bun run test",
     "typecheck": "bun run --filter '*' typecheck",
     "lint": "oxlint && oxfmt --check .",
