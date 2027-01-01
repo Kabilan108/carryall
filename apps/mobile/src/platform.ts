@@ -14,8 +14,33 @@ import {
   HttpClientResponse,
 } from "effect/http";
 
+const mobileHttp = Layer.effect(
+  HttpClient.HttpClient,
+  Effect.gen(function* mobileHttp() {
+    const client = yield* HttpClient.HttpClient;
+    const api = HttpClient.tap(client, (response) => response.arrayBuffer);
+    const regular = HttpClient.timeout(api, "30 seconds");
+    const finish = HttpClient.timeout(api, "5 minutes");
+
+    return HttpClient.makeWith(
+      (request: Effect.Effect<HttpClientRequest.HttpClientRequest>) =>
+        request.pipe(
+          Effect.flatMap((req) =>
+            req.method === "POST" && req.url.endsWith("/finish")
+              ? finish.execute(req)
+              : regular.execute(req)
+          )
+        ),
+      Effect.succeed
+    );
+  })
+).pipe(Layer.provide(FetchHttpClient.layer));
+
 export const clientLayer = (origin: string) =>
-  Carryall.layer(origin).pipe(Layer.provideMerge(FetchHttpClient.layer));
+  Carryall.layer(origin).pipe(
+    Layer.provide(mobileHttp),
+    Layer.merge(FetchHttpClient.layer)
+  );
 
 const copy = (text: string) =>
   Effect.tryPromise(() => import("expo-clipboard")).pipe(

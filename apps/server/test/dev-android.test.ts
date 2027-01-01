@@ -105,6 +105,26 @@ describe("Android development", () => {
     }).pipe(Effect.provide(TestPlatform))
   );
 
+  it.live("keeps the API address on restart and skips a reserved port", () =>
+    Effect.gen(function* test() {
+      const directory = yield* temporaryFolder;
+
+      const reserve = choosePort([loopback], "api").pipe(
+        Effect.provide(
+          ConfigProvider.layer(
+            ConfigProvider.fromEnv({ env: { XDG_CACHE_HOME: directory } })
+          )
+        )
+      );
+
+      const first = yield* Effect.scoped(reserve);
+      assert.isAtLeast(first, 9200);
+      assert.isBelow(first, 9600);
+      assert.strictEqual(yield* reserve, first);
+      assert.notStrictEqual(yield* reserve, first);
+    }).pipe(Effect.provide(TestPlatform))
+  );
+
   it.live(
     "reuses the native fingerprint across worktrees and JS edits but detects Kotlin changes",
     () =>

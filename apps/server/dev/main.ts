@@ -23,6 +23,12 @@ const firstPort = 8400;
 
 const portCount = 400;
 
+const firstPorts = {
+  page: firstPort,
+  metro: firstPort + portCount,
+  api: firstPort + 2 * portCount,
+};
+
 export const loopback = "127.0.0.1";
 
 export const root = Bun.fileURLToPath(
@@ -136,10 +142,10 @@ export const cache = Config.NonEmptyString("XDG_CACHE_HOME").pipe(
 
 export const choosePort = Effect.fnUntraced(function* choosePort(
   hosts: readonly [string, ...string[]],
-  service: "page" | "metro"
+  service: keyof typeof firstPorts
 ) {
   const start = Number(Bun.hash(root) % BigInt(portCount));
-  const base = service === "metro" ? firstPort + portCount : firstPort;
+  const base = firstPorts[service];
   const fs = yield* FileSystem.FileSystem;
   const locks = `${yield* cache}/ports`;
   yield* fs.makeDirectory(locks, { recursive: true });
@@ -307,7 +313,7 @@ export const withDevServer = <E, R>(
       }
 
       const port = yield* choosePort([host], "page");
-      const serverPort = yield* tryPort(loopback, 0);
+      const serverPort = yield* choosePort([loopback], "api");
       const url = `http://${host}:${port}`;
 
       const server = { url, serverPort, pid: process.pid };

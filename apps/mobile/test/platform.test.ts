@@ -1,9 +1,11 @@
 import { Carryall } from "@carryall/client/api";
+import { UploadId } from "@carryall/contracts/domain";
 import { filePath } from "@carryall/contracts/routes";
 import { assert, it } from "@effect/vitest";
-import { Effect } from "effect";
-import { HttpClient } from "effect/http";
+import { Effect, Fiber } from "effect";
+import { HttpClient, HttpClientError } from "effect/http";
 import { AtomRegistry } from "effect/reactivity";
+import { TestClock } from "effect/testing";
 
 import {
   TestPlatform,
@@ -14,6 +16,61 @@ import {
   temporaryFolder,
 } from "../../server/test/harness.ts";
 import { clientLayer, mobileApp } from "../src/platform.ts";
+
+it.effect(
+  "times out silent control requests and gives finish longer to hash",
+  () =>
+    Effect.gen(function* test() {
+      const requests = new Set<number>();
+
+      const listener = yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          Bun.listen({
+            hostname: "127.0.0.1",
+            port: 0,
+            socket: {
+              data(socket, chunk) {
+                requests.add(socket.remotePort);
+
+                if (chunk.toString().startsWith("POST")) {
+                  socket.write(
+                    "HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n{"
+                  );
+                }
+              },
+            },
+          })
+        ),
+        (server) =>
+          Effect.sync(() => {
+            server.stop(true);
+          })
+      );
+
+      const { uploads } = yield* Carryall.pipe(
+        Effect.provide(clientLayer(`http://127.0.0.1:${listener.port}`))
+      );
+
+      const params = { id: UploadId.make("paused") };
+      const get = yield* Effect.forkChild(Effect.flip(uploads.get({ params })));
+
+      const finish = yield* Effect.forkChild(
+        Effect.flip(uploads.finish({ params, payload: { sha256: null } }))
+      );
+
+      yield* eventually(
+        Effect.sync(() => requests.size),
+        (size) => size === 2
+      );
+      yield* TestClock.adjust("30 seconds");
+      const error = yield* Fiber.join(get);
+      assert.isTrue(HttpClientError.isHttpClientError(error));
+      assert.isTrue(HttpClient.isTransientError(error));
+      assert.isUndefined(finish.pollUnsafe());
+      yield* TestClock.adjust("270 seconds");
+      assert.isTrue(HttpClient.isTransientError(yield* Fiber.join(finish)));
+    })
+);
 
 it.effect(
   "loads the gallery on activation and clears selection when opening Kept",

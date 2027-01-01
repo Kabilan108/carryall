@@ -35,9 +35,11 @@ direnv exec . avdmanager create avd --name carryall-second \
 
 For the same hardware profile as the T3 Pixel, set `hw.cpu.ncore=4`, `hw.ramSize=3072`, `hw.gpu.enabled=yes` and `hw.gpu.mode=swiftshader` in `~/.android/avd/carryall-second.avd/config.ini` before booting. Open the new Pixel in T3's Device panel and use its serial in the second checkout. The two devices have separate app storage, so a pending upload on one cannot show up in the other's queue.
 
-Each checkout uses its own `.data/server` and reserves a page port in 8400 through 8799 and a Metro port in 8800 through 9199. The launcher reuses a running `bun run dev` or starts it with sample files. Metro supplies `EXPO_PUBLIC_CARRYALL_URL` to JavaScript. Never point a development build at the installed Carryall service.
+Each checkout uses its own `.data/server` and reserves a page port in 8400 through 8799, a Metro port in 8800 through 9199 and a loopback API port in 9200 through 9599. The launcher reuses a running `bun run dev` or starts it with sample files. Metro supplies `EXPO_PUBLIC_CARRYALL_URL` to JavaScript. Never point a development build at the installed Carryall service.
 
 Run the same command again to print the active APK path and addresses. The launcher records them in `.data/android.json` after Metro answers for this checkout. Compare the URLs and upload a file in one checkout. It should appear only on that checkout's page.
+
+Each checkout tries the same ports when it restarts. If another process has taken the API port, Carryall will keep pending uploads on hold to avoid sending them to a different server. Free the original port and restart the checkout before retrying.
 
 Press Ctrl+C to stop Metro and remove the reverse rules the launcher added. A server you started separately stays up. If the process died before cleanup, inspect `adb -s emulator-5554 reverse --list` and remove only the stale rule with `adb -s emulator-5554 reverse --remove tcp:PORT`.
 
