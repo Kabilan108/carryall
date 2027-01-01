@@ -480,6 +480,10 @@ export const Drawer = ({
   const [left, setLeft] = useState<{ readonly id: ItemId | null } | null>(null);
   const leaving = left !== null && left.id === shown;
 
+  if (left !== null && !leaving) {
+    setLeft(null);
+  }
+
   const leave = () => {
     setLeft({ id: shown });
   };

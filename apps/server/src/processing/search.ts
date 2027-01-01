@@ -1,5 +1,6 @@
-import { Match, SearchHit } from "@carryall/contracts/domain";
+import { FoundText, Match, SearchHit } from "@carryall/contracts/domain";
 import type { ItemId } from "@carryall/contracts/domain";
+import { NotFound } from "@carryall/contracts/errors";
 import { Array, Context, Effect, Layer } from "effect";
 import { SqlClient } from "effect/sql";
 
@@ -16,6 +17,10 @@ interface VersionName {
 const mostWords = 32;
 
 const excerptLength = 80;
+
+const longestHit = 1000;
+
+const shownAround = 100_000;
 
 const letter = String.raw`[\p{L}\p{M}\p{N}]`;
 
@@ -36,6 +41,14 @@ const patternOf = (word: string) =>
   Array.fromIterable(word)
     .map((character) => String.raw`${character}\p{M}*`)
     .join("");
+
+const passagePatterns = (words: readonly string[]): readonly RegExp[] => {
+  const patterns = words.map(patternOf);
+
+  return [patterns.join(gap), ...patterns].map(
+    (pattern) => new RegExp(`${wordStart}${pattern}`, "iu")
+  );
+};
 
 const tidy = (text: string) => text.replaceAll(/\s+/gu, " ").normalize("NFC");
 
@@ -149,9 +162,7 @@ const make = Effect.gen(function* make() {
       (pattern) => new RegExp(`${partStart}${pattern}`, "iu")
     );
 
-    const inPassages = [patterns.join(gap), ...patterns].map(
-      (pattern) => new RegExp(`${wordStart}${pattern}`, "iu")
-    );
+    const inPassages = passagePatterns(words);
 
     const passages = yield* findPassages(new Set(words));
 
@@ -193,7 +204,44 @@ const make = Effect.gen(function* make() {
     return [...hits.values()];
   }, Effect.orDie);
 
-  return { find };
+  const foundText = Effect.fn("Search.foundText")(function* foundText(
+    id: ItemId,
+    number: number,
+    query: string
+  ) {
+    const words = wordsOf(query);
+
+    const [passage] = yield* sql<Pick<Passage, "text">>`SELECT text
+      FROM passages JOIN versions ON versions.sha256 = passages.sha256
+      WHERE itemId = ${id} AND number = ${number} AND source = 'text'
+      LIMIT 1`.pipe(Effect.orDie);
+
+    if (passage !== undefined && words.length > 0) {
+      const { text } = passage;
+
+      for (const pattern of passagePatterns(words)) {
+        const found = pattern.exec(text);
+
+        if (found !== null) {
+          const start = found.index;
+          const end = start + Math.min(found[0].length, longestHit);
+          const from = Math.max(0, start - shownAround);
+          const to = end + shownAround;
+
+          return new FoundText({
+            after: text.slice(end, to).normalize("NFC"),
+            before: text.slice(from, start).normalize("NFC"),
+            hit: text.slice(start, end).normalize("NFC"),
+            partial: from > 0 || to < text.length,
+          });
+        }
+      }
+    }
+
+    return yield* new NotFound({ what: "version" });
+  });
+
+  return { find, foundText };
 });
 
 export class Search extends Context.Service<

@@ -68,6 +68,7 @@ Bodies are streamed. Nothing holds a whole file in memory.
 
 - Every word of `q` must match, by prefix, somewhere in the file's text (text files, PDFs, text in images), or all of them in its name. Results are newest first, one hit per item, using its newest version that matches.
 - Matches say where: `page` for PDFs, and `box` (fractions of the page or image, 0 to 1) for PDFs and images. A PDF has a match for each page with any of the words, starting with the page that has the most of them.
+- `/api/items/<id>/versions/<number>/text?q=` returns a text file around its first match, 100,000 characters each way, so a client never looks for the match itself.
 - A background worker processes each new blob once: thumbnail, page count, text. Failure marks the step and never affects the file. Tools run as child processes with a time limit. Work left over from a restart continues.
 - Limits: text files up to 5 MB, text from the first 200 pages of a PDF, images up to 60 megapixels.
 - Steps are a list, so another one such as tagging can be added later and run over old files. Do not build tagging now.

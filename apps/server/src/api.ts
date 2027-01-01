@@ -17,12 +17,15 @@ const ItemHandlers = HttpApiBuilder.group(
   Effect.fnUntraced(function* handleItems(handlers) {
     const items = yield* Items;
     const processing = yield* Processing;
+    const search = yield* Search;
     const uploads = yield* Uploads;
 
     return handlers.handleAll({
       addLink: Effect.fnUntraced(function* addLink({ payload }) {
         return yield* uploads.addLink(payload, yield* Caller);
       }, Effect.ensuring(processing.wake)),
+      foundText: ({ params, query }) =>
+        search.foundText(params.id, params.number, query.q),
       get: ({ params }) => items.get(params.id),
       list: Effect.fnUntraced(function* list({ query }) {
         const revision = yield* items.revision;

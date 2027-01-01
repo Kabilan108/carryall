@@ -41,7 +41,6 @@ import {
   recentSince,
   sameName,
 } from "./listing.ts";
-import { findMatch, textAround } from "./passage.ts";
 import { Pasted, readPasted } from "./pasted.ts";
 import { edgeScroll } from "./rail.ts";
 import {
@@ -589,67 +588,6 @@ describe("search", () => {
 
     assert.strictEqual(crop.left, 0);
     assert.strictEqual(crop.top, 0);
-  });
-});
-
-const textMatch = (before: string, hit: string, after: string) =>
-  new Match({ after, before, box: null, hit, page: null, source: "text" });
-
-const marksIn = (text: string, match: Match) => {
-  const found = findMatch(text, match);
-
-  return found && [found.start, text.slice(found.start, found.end)];
-};
-
-describe("passages", () => {
-  it("finds the match whatever its spacing and accents", () => {
-    assert.deepStrictEqual(
-      marksIn(
-        "timeout\nrelay (v2)\n\ttimeout  set to 30 s",
-        textMatch("relay (v2) ", "timeout", " set to")
-      ),
-      [20, "timeout"]
-    );
-    assert.deepStrictEqual(
-      marksIn(" the cafe\u0301s open", textMatch(" the ", "café", "s open")),
-      [5, "cafe\u0301"]
-    );
-    assert.deepStrictEqual(
-      marksIn("relayTimeout = 30", textMatch("relay", "Timeout", " = 30")),
-      [5, "Timeout"]
-    );
-  });
-
-  it("marks nothing rather than the wrong place", () => {
-    assert.isNull(
-      marksIn("pretimeout", textMatch("the relay ", "timeout", " is"))
-    );
-  });
-
-  it("stays fast on long runs of spaces", () => {
-    const text = `${" ".repeat(4_000_000)}x${" ".repeat(88)}timeout`;
-
-    assert.deepStrictEqual(marksIn(text, textMatch(" ", "timeout", "")), [
-      4_000_089,
-      "timeout",
-    ]);
-  });
-
-  it("shows the part of a long text around the match", () => {
-    const text = `${"a ".repeat(500)}relay timeout ${"b ".repeat(500)}`;
-    const match = textMatch("relay ", "timeout", " b");
-    const { after, before, hit, partial } = textAround(text, match, 100);
-
-    assert.strictEqual(before.length + hit.length + after.length, 100);
-    assert.isTrue(before.endsWith("relay "));
-    assert.strictEqual(hit, "timeout");
-    assert.isTrue(partial);
-    assert.deepStrictEqual(textAround("short", null, 100), {
-      after: "short",
-      before: "",
-      hit: "",
-      partial: false,
-    });
   });
 });
 

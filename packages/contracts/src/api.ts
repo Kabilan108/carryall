@@ -3,6 +3,7 @@ import { HttpApi, HttpApiEndpoint, HttpApiGroup } from "effect/http-api";
 
 import {
   Alias,
+  FoundText,
   Item,
   ItemId,
   ItemKind,
@@ -56,6 +57,12 @@ export class ItemsGroup extends HttpApiGroup.make("items")
     }),
     HttpApiEndpoint.delete("removeVersion", "/items/:id/versions/:number", {
       params: { id: ItemId, number: Schema.FiniteFromString },
+      error: [NotFound, Refused],
+    }),
+    HttpApiEndpoint.get("foundText", "/items/:id/versions/:number/text", {
+      params: { id: ItemId, number: Schema.FiniteFromString },
+      query: { q: Schema.String },
+      success: FoundText,
       error: [NotFound, Refused],
     }),
     HttpApiEndpoint.post("addLink", "/links", {

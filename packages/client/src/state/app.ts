@@ -41,11 +41,15 @@ export interface Opening {
   readonly previewing: boolean;
 }
 
+export interface TextSpot {
+  readonly id: ItemId;
+  readonly number: number;
+  readonly words: string;
+}
+
 const nothingSelected: Selection = { id: null, version: null };
 
 const textPreviewBytes = 200_000;
-
-const searchedTextBytes = 5_000_000;
 
 const firstLinesBytes = 2048;
 
@@ -281,7 +285,22 @@ export const createApp = (platform: Platform) => {
   };
 
   const textPreview = startOf(textPreviewBytes);
-  const searchedText = startOf(searchedTextBytes);
+
+  const foundText = Atom.family(({ id, number, words }: TextSpot) =>
+    runtime
+      .atom(
+        Effect.gen(function* readAround() {
+          const { items: api } = yield* Carryall;
+
+          return yield* api.foundText({
+            params: { id, number },
+            query: { q: words },
+          });
+        })
+      )
+      .pipe(Atom.setIdleTTL("5 minutes"))
+  );
+
   const firstLines = startOf(firstLinesBytes);
 
   return {
@@ -294,6 +313,7 @@ export const createApp = (platform: Platform) => {
     deviceKinds,
     filters: chosenFilters,
     firstLines,
+    foundText,
     notice: notices.notice,
     noticeExpiry: notices.expiry,
     onScreen,
@@ -302,7 +322,6 @@ export const createApp = (platform: Platform) => {
     origin,
     place,
     query: setQuery,
-    searchedText,
     selected,
     selection,
     textPreview,

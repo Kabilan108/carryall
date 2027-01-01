@@ -1,6 +1,7 @@
 import { CarryallApi, ItemList } from "@carryall/contracts/api";
 import type { ItemKind, SearchHit, Sender } from "@carryall/contracts/domain";
 import {
+  FoundText,
   Item,
   ItemId,
   Sha256,
@@ -152,6 +153,19 @@ export class MemoryServer {
               )
             : Effect.fail(new Refused({ reason: this.refusing }));
         })
+        .handle("foundText", ({ params, query }) =>
+          this.#find(params.id).pipe(
+            Effect.map(
+              () =>
+                new FoundText({
+                  after: "",
+                  before: "",
+                  hit: query.q,
+                  partial: false,
+                })
+            )
+          )
+        )
         .handle("get", ({ params }) => this.#find(params.id))
         .handle("update", ({ params, payload }) =>
           Effect.gen({ self: this }, function* update() {

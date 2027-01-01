@@ -74,6 +74,18 @@ export const isTarget =
     version.number === target.version &&
     place === target.place;
 
+export const entryAt = (
+  entry: Entry | null,
+  places: readonly Entry[],
+  target: Target | null
+): Entry | null =>
+  places.find(
+    (place) =>
+      isTarget(target)(place) &&
+      place.item.id === entry?.item.id &&
+      place.version.number === entry.version.number
+  ) ?? entry;
+
 const passesPlace = (
   { item, version }: Entry,
   filters: Filters,

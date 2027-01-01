@@ -83,6 +83,13 @@ export class SearchHit extends Schema.Class<SearchHit>("SearchHit")({
   matches: Schema.NonEmptyArray(Match),
 }) {}
 
+export class FoundText extends Schema.Class<FoundText>("FoundText")({
+  before: Schema.String,
+  hit: Schema.String,
+  after: Schema.String,
+  partial: Schema.Boolean,
+}) {}
+
 export const UploadTarget = Schema.Union([
   Schema.TaggedStruct("NewItem", {}),
   Schema.TaggedStruct("Item", { id: ItemId }),

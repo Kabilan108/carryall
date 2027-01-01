@@ -2,13 +2,13 @@ import { closeCrop, wideCrop } from "@carryall/client/view/crop";
 import { plural } from "@carryall/client/view/days";
 import { nameOf, shorten } from "@carryall/client/view/files";
 import type { Entry, Target } from "@carryall/client/view/listing";
-import { isTarget, targetOf } from "@carryall/client/view/listing";
+import { entryAt, isTarget, targetOf } from "@carryall/client/view/listing";
 import { markWords, whereLabel } from "@carryall/client/view/search";
 import type { ItemId } from "@carryall/contracts/domain";
 import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
 import { ArrowLeft, Plus } from "lucide-react";
 import type { ReactNode } from "react";
-import { useEffectEvent, useLayoutEffect, useRef } from "react";
+import { useEffectEvent, useRef } from "react";
 
 import { Uploads, useFilePicker } from "./adding.tsx";
 import {
@@ -356,19 +356,6 @@ export const Phone = ({ base }: { readonly base: Route }): ReactNode => {
   const showsHome = !showsMatch && !showsSearch;
   const peeking = showsHome && selected !== null;
 
-  const matched = places.find(
-    (place) =>
-      isTarget(base.target)(place) &&
-      place.item.id === selected?.item.id &&
-      place.version.number === selected.version.number
-  );
-
-  useLayoutEffect(() => {
-    if (showsHome && query !== "") {
-      setQuery("");
-    }
-  }, [query, setQuery, showsHome]);
-
   const openSearch = () => {
     if (showsHome) {
       go({ screen: "search" });
@@ -412,7 +399,7 @@ export const Phone = ({ base }: { readonly base: Route }): ReactNode => {
       )}
       {(peeking || open) && (
         <Drawer
-          entry={matched ?? selected}
+          entry={entryAt(selected, places, base.target)}
           key={showsHome ? "home" : "results"}
           loading={revision === null}
           onClose={goBack}

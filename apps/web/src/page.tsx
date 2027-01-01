@@ -1,6 +1,7 @@
 import type { App } from "@carryall/client/state/app";
 import { findItem, isTarget } from "@carryall/client/view/listing";
 import {
+  useAtom,
   useAtomMount,
   useAtomSet,
   useAtomSubscribe,
@@ -126,6 +127,14 @@ const Deleting = (): ReactNode => {
 const Screens = (): ReactNode => {
   const layout = useLayout();
   const base = useRouteBelowViewer();
+  const [query, setQuery] = useAtom(useApp().query);
+  const searches = base.screen === "search" || base.screen === "match";
+
+  useLayoutEffect(() => {
+    if (!searches && query !== "") {
+      setQuery("");
+    }
+  }, [query, searches, setQuery]);
 
   return layout === "phone" ? (
     <Phone base={base} />

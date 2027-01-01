@@ -113,6 +113,9 @@ export const go = (
   refresh();
 };
 
+export const listScreen = (screen: Route["screen"]): "list" | "search" =>
+  screen === "list" ? "list" : "search";
+
 export const viewEntry = (entry: Entry): void => {
   go({
     id: entry.item.id,
@@ -126,7 +129,7 @@ export const leaveClosedItem = (open: ItemId | null): void => {
   const { id, screen } = snapshot();
 
   if (open === null && id !== null && screen !== "view") {
-    go(home, "replace");
+    go({ screen: listScreen(screen) }, "replace");
   }
 };
 

@@ -12,6 +12,8 @@ import {
   typeNames,
   typeOf,
 } from "@carryall/client/view/files";
+import type { Entry } from "@carryall/client/view/listing";
+import { entryAt } from "@carryall/client/view/listing";
 import type { ItemId, Match } from "@carryall/contracts/domain";
 import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
 import type { LucideIcon } from "lucide-react";
@@ -49,7 +51,7 @@ import { Days, Placeholder, Trouble, Waiting } from "./list.tsx";
 import { Player } from "./media.tsx";
 import { MatchPicture, Picture } from "./picture.tsx";
 import { Rail } from "./rail.tsx";
-import { go, useRoute, viewEntry } from "./route.ts";
+import { go, goBack, listScreen, useRoute, viewEntry } from "./route.ts";
 
 const listStyles: readonly (readonly [ListStyle, LucideIcon, string])[] = [
   ["gallery", LayoutGrid, "Gallery"],
@@ -211,12 +213,13 @@ const Hero = ({
 const Side = ({
   onClosed,
   onView,
+  selected,
 }: {
   readonly onClosed: () => void;
   readonly onView: () => void;
+  readonly selected: Entry | null;
 }): ReactNode => {
   const app = useApp();
-  const selected = useAtomValue(app.selected);
   const listing = useAtomValue(app.listing);
   const open = useAtomValue(app.openItem);
   const copy = useAtomSet(app.copyLink);
@@ -300,7 +303,8 @@ export const Desktop = ({
   const route = useRoute();
   const shown = useAtomValue(app.onScreen);
   const filters = useAtomValue(app.filters);
-  const selected = useAtomValue(app.selected);
+  const { places } = useAtomValue(app.contents);
+  const selected = entryAt(useAtomValue(app.selected), places, route.target);
   const clearSelection = useAtomSet(app.selection);
   const [query, setQuery] = useAtom(app.query);
   const [picker, chooseFiles] = useFilePicker();
@@ -322,7 +326,7 @@ export const Desktop = ({
     clearSelection({ id: null, version: null });
 
     if (route.id !== null) {
-      go({}, "replace");
+      goBack();
     }
   };
 
@@ -333,7 +337,10 @@ export const Desktop = ({
       return;
     }
 
-    go({ id }, route.id === null ? "push" : "replace");
+    go(
+      { id, screen: listScreen(route.screen) },
+      route.id === null ? "push" : "replace"
+    );
   };
 
   useEscape(open && !drawer, deselect);
@@ -349,8 +356,16 @@ export const Desktop = ({
   }, [route.id]);
 
   const changeQuery = (text: string) => {
+    if (text === "") {
+      go({}, "replace");
+    } else if (route.screen === "list") {
+      go({ screen: "search" });
+    } else if (route.id !== null) {
+      go({ screen: "search" }, "replace");
+    }
+
+    clearSelection({ id: null, version: null });
     setQuery(text);
-    deselect();
     scroller.current?.scrollTo({ behavior: "instant", top: 0 });
   };
 
@@ -362,6 +377,7 @@ export const Desktop = ({
           viewEntry(selected);
         }
       }}
+      selected={selected}
     />
   );
 
@@ -405,7 +421,12 @@ export const Desktop = ({
         </button>
         {picker}
       </header>
-      <Rail onOpenPlace={deselect} scroller={scroller} />
+      <Rail
+        onOpenPlace={() => {
+          go({}, "replace");
+        }}
+        scroller={scroller}
+      />
       <main className="grid min-w-0 grid-cols-[minmax(0,1fr)] grid-rows-[56px_minmax(0,1fr)]">
         <FilterBar listStyle={listStyle} onListStyle={setListStyle} />
         <div

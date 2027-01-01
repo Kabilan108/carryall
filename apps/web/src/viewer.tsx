@@ -1,14 +1,13 @@
-import type { App, Chosen } from "@carryall/client/state/app";
+import type { Chosen } from "@carryall/client/state/app";
 import type { Region } from "@carryall/client/view/crop";
 import type { Preview } from "@carryall/client/view/files";
 import { nameOf, pictureOf, previewOf } from "@carryall/client/view/files";
-import { textAround } from "@carryall/client/view/passage";
 import type { Match, Version } from "@carryall/contracts/domain";
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
 import { ChevronLeft, ChevronRight, X } from "lucide-react";
 import type { ReactNode } from "react";
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useRef } from "react";
 
 import { iconButton, Modal } from "./controls.tsx";
 import { DownloadButton } from "./details.tsx";
@@ -43,7 +42,16 @@ const Mark = ({ children }: { readonly children: ReactNode }): ReactNode => {
   const ref = useRef<HTMLElement>(null);
 
   useEffect(() => {
-    ref.current?.scrollIntoView({ block: "center" });
+    const show = () => {
+      ref.current?.scrollIntoView({ block: "center" });
+    };
+
+    show();
+    window.addEventListener("resize", show);
+
+    return () => {
+      window.removeEventListener("resize", show);
+    };
   }, []);
 
   return (
@@ -53,47 +61,61 @@ const Mark = ({ children }: { readonly children: ReactNode }): ReactNode => {
   );
 };
 
-const TextContents = ({
-  app,
-  match,
-  version,
+const TextPage = ({
+  children,
+  partial,
 }: {
-  readonly app: App;
-  readonly match: Match | null;
-  readonly version: Version;
-}): ReactNode => {
-  const inText = match?.source === "text" ? match : null;
+  readonly children: ReactNode;
+  readonly partial: boolean;
+}): ReactNode => (
+  <div className="mx-auto w-full max-w-[900px]">
+    <pre className="bg-panel rounded-md p-5 font-mono text-[13px]/5 wrap-anywhere whitespace-pre-wrap">
+      {children}
+    </pre>
+    {partial && (
+      <p className="text-dim mt-3">
+        Only part of this file is shown. Download it to read the rest.
+      </p>
+    )}
+  </div>
+);
 
-  const text = AsyncResult.match(
-    useAtomValue(
-      inText === null ? app.textPreview(version) : app.searchedText(version)
-    ),
-    {
-      onFailure: () => "This file can’t be shown right now.",
-      onInitial: () => "Loading",
-      onSuccess: ({ value }) => value,
-    }
-  );
+const StartOfText = ({ version }: { readonly version: Version }): ReactNode => {
+  const app = useApp();
 
-  const { after, before, hit, partial } = useMemo(
-    () => textAround(text, inText, app.textPreviewBytes),
-    [app, inText, text]
-  );
+  const text = AsyncResult.match(useAtomValue(app.textPreview(version)), {
+    onFailure: () => "This file can’t be shown right now.",
+    onInitial: () => "Loading",
+    onSuccess: ({ value }) => value,
+  });
 
   return (
-    <div className="mx-auto w-full max-w-[900px]">
-      <pre className="bg-panel rounded-md p-5 font-mono text-[13px]/5 wrap-anywhere whitespace-pre-wrap">
-        {version.size === 0 ? "This file is empty." : before}
-        {hit !== "" && <Mark>{hit}</Mark>}
-        {after}
-      </pre>
-      {(partial || version.size > app.textPreviewBytes) && (
-        <p className="text-dim mt-3">
-          Only part of this file is shown. Download it to read the rest.
-        </p>
-      )}
-    </div>
+    <TextPage partial={version.size > app.textPreviewBytes}>
+      {version.size === 0 ? "This file is empty." : text}
+    </TextPage>
   );
+};
+
+const TextAroundMatch = ({
+  item,
+  version,
+  words,
+}: Chosen & { readonly words: string }): ReactNode => {
+  const text = useAtomValue(
+    useApp().foundText({ id: item.id, number: version.number, words })
+  );
+
+  return AsyncResult.match(text, {
+    onFailure: () => <StartOfText version={version} />,
+    onInitial: () => <TextPage partial={false}>Loading</TextPage>,
+    onSuccess: ({ value: { after, before, hit, partial } }) => (
+      <TextPage partial={partial}>
+        {before}
+        <Mark>{hit}</Mark>
+        {after}
+      </TextPage>
+    ),
+  });
 };
 
 const Contents = ({
@@ -107,10 +129,14 @@ const Contents = ({
   readonly page: number;
   readonly preview: Preview;
 }): ReactNode => {
-  const app = useApp();
+  const { words } = useAtomValue(useApp().contents).search;
 
   if (preview === "text") {
-    return <TextContents app={app} match={match} version={version} />;
+    return match?.source === "text" ? (
+      <TextAroundMatch item={item} version={version} words={words} />
+    ) : (
+      <StartOfText version={version} />
+    );
   }
 
   if (preview === "audio" || preview === "video") {
