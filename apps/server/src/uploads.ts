@@ -507,12 +507,15 @@ const make = Effect.gen(function* make() {
           return yield* new HashMismatch({ actual: sha256, expected });
         }
 
-        const uploaded = yield* items.add({
-          ...row,
-          sha256,
-          uploadId: id,
-          url: null,
-        });
+        const uploaded = yield* items
+          .add({ ...row, sha256, uploadId: id, url: null })
+          .pipe(
+            Effect.onError(() =>
+              Effect.sync(() => {
+                writer.hashed = nothingHashed();
+              })
+            )
+          );
 
         writers.delete(id);
 

@@ -307,22 +307,21 @@ const make = Effect.gen(function* make() {
     return { itemId: id, number: taken.number };
   });
 
-  const removeUnusedBlob = Effect.fnUntraced(function* removeUnusedBlob(
-    sha256: string
-  ) {
-    const users =
-      yield* sql`SELECT 1 FROM versions WHERE sha256 = ${sha256} LIMIT 1`;
-
-    if (users.length === 0) {
-      yield* blobs.remove(sha256);
-    }
-  }, Effect.orDie);
+  const isUsed = (sha256: string) =>
+    sql`SELECT 1 FROM versions WHERE sha256 = ${sha256} LIMIT 1`.pipe(
+      Effect.map(({ length }) => length > 0),
+      Effect.orDie
+    );
 
   const add = Effect.fn("Items.add")(
     function* add(addition: Addition) {
       const existing = yield* resolveTarget(addition.target);
-      yield* removeUnusedBlob(addition.sha256);
-      yield* blobs.place(addition.uploadId, addition.sha256);
+
+      yield* blobs.place(
+        addition.uploadId,
+        addition.sha256,
+        yield* isUsed(addition.sha256)
+      );
 
       const result = yield* Effect.gen(function* record() {
         const newest = existing?.versions[0];
@@ -420,7 +419,9 @@ const make = Effect.gen(function* make() {
       }).pipe(sql.withTransaction);
 
       for (const { sha256 } of removed) {
-        yield* removeUnusedBlob(sha256);
+        if (!(yield* isUsed(sha256))) {
+          yield* blobs.remove(sha256);
+        }
       }
 
       return true;
