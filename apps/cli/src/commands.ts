@@ -14,7 +14,9 @@ import { put } from "./put.ts";
 import { carryallLayer, serverUrl } from "./server.ts";
 
 const reference = Argument.String("item").pipe(
-  Argument.withDescription("An ID, an alias or a Carryall link")
+  Argument.withDescription(
+    "ID, alias or Carryall link. Use 'carry find' for file names."
+  )
 );
 
 const versionNumber = (description: string) =>
@@ -24,26 +26,36 @@ const putCommand = Command.make(
   "put",
   {
     as: Flag.String("as").pipe(
-      Flag.withDescription("Add a version to the item with this alias"),
+      Flag.withDescription(
+        "Alias shared by all devices. If taken, adds a version to it."
+      ),
       Flag.withSchema(Alias),
       Flag.optional
     ),
     keep: Flag.Boolean("keep").pipe(
-      Flag.withDescription("Never delete it automatically"),
+      Flag.withDescription(
+        "Keep all versions indefinitely. Default is 14 days each."
+      ),
       Flag.withDefault(false)
     ),
     name: Flag.String("name").pipe(
-      Flag.withDescription("File name to use"),
+      Flag.withDescription("Set the file name. Stdin defaults to stdin.txt."),
       Flag.withSchema(Schema.NonEmptyString),
       Flag.optional
     ),
     source: Argument.String("source").pipe(
-      Argument.withDescription("A file, a folder, a web link, or - for stdin"),
+      Argument.withDescription(
+        "File, folder (.tar.zst), HTTP(S) URL or - for stdin"
+      ),
       Argument.withSchema(Schema.NonEmptyString)
     ),
   },
   put
-).pipe(Command.withDescription("Add a file, folder, link or text"));
+).pipe(
+  Command.withDescription(
+    "Upload a file or folder, read stdin or save a web link"
+  )
+);
 
 const getCommand = Command.make(
   "get",
@@ -54,13 +66,17 @@ const getCommand = Command.make(
     ),
     reference,
     to: Flag.String("to").pipe(
-      Flag.withDescription("File or folder to write to"),
+      Flag.withDescription("File or existing folder (default: current folder)"),
       Flag.optional
     ),
-    version: versionNumber("Download this version"),
+    version: versionNumber(
+      "Choose a version. IDs and aliases default to latest."
+    ),
   },
   get
-).pipe(Command.withDescription("Download a file"));
+).pipe(
+  Command.withDescription("Download a file by ID, alias or Carryall link")
+);
 
 const lineFor = (described: Description): string =>
   `${nameAndSize(described)}  ${described.link}`;
@@ -69,7 +85,9 @@ const findCommand = Command.make(
   "find",
   {
     words: Argument.String("words").pipe(
-      Argument.withDescription("Words to look for"),
+      Argument.withDescription(
+        "All must appear in the name, or all in the text"
+      ),
       Argument.atLeast(1)
     ),
   },
@@ -115,13 +133,19 @@ const findCommand = Command.make(
             .join("\n")
     );
   })
-).pipe(Command.withDescription("Search names and contents"));
+).pipe(
+  Command.withDescription(
+    "Search file names and text, including PDFs and images"
+  )
+);
 
 const listCommand = Command.make(
   "ls",
   {
     from: Flag.String("from").pipe(
-      Flag.withDescription("Only files from this device"),
+      Flag.withDescription(
+        "Only items whose latest version came from this device"
+      ),
       Flag.optional
     ),
     kept: Flag.Boolean("kept").pipe(
@@ -150,7 +174,9 @@ const listCommand = Command.make(
       shown.length === 0 ? "Nothing here." : shown.map(lineFor).join("\n")
     );
   })
-).pipe(Command.withDescription("List items, newest first"));
+).pipe(
+  Command.withDescription("List each item's latest version, newest first")
+);
 
 const setKept = Effect.fn("setKept")(function* setKept(
   given: string,
@@ -177,11 +203,15 @@ const setKept = Effect.fn("setKept")(function* setKept(
 
 const keepCommand = Command.make("keep", { reference }, (options) =>
   setKept(options.reference, true)
-).pipe(Command.withDescription("Never delete an item automatically"));
+).pipe(Command.withDescription("Keep all versions of an item indefinitely"));
 
 const unkeepCommand = Command.make("unkeep", { reference }, (options) =>
   setKept(options.reference, false)
-).pipe(Command.withDescription("Let an item be deleted after 14 days"));
+).pipe(
+  Command.withDescription(
+    "Set all versions of a kept item to expire in 14 days"
+  )
+);
 
 const removeCommand = Command.make(
   "rm",
@@ -207,7 +237,11 @@ const removeCommand = Command.make(
         : `Deleted ${name}`
     );
   })
-).pipe(Command.withDescription("Delete an item or one version"));
+).pipe(
+  Command.withDescription(
+    "Delete an item, or one version with --version or a /f/ link"
+  )
+);
 
 const statusCommand = Command.make(
   "status",
@@ -231,10 +265,12 @@ const statusCommand = Command.make(
       ].join("\n")
     );
   })
-).pipe(Command.withDescription("Show whether the service is reachable"));
+).pipe(Command.withDescription("Check the server, device name and free space"));
 
 export const carry = Command.make("carry").pipe(
-  Command.withDescription("Move files between your machines"),
+  Command.withDescription(
+    "Transfer files between your machines over Tailscale"
+  ),
   Command.withSubcommands([
     putCommand,
     getCommand,

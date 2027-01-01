@@ -1,49 +1,17 @@
-# Using `carry` from an agent
+# Transfer a file with `carry`
 
-`carry` puts files on Carryall, the private file drop for the user's own machines. Use it to hand over a build, report, screenshot or log, to fetch a file the user mentions, or to move a file between machines. Links open only inside the user's tailnet. For anyone outside it, use PageBin.
+Point `CARRYALL_URL` at the same server on both machines. If a transfer fails, run `carry status` on each to check access over Tailscale. Use `carry --help` to choose a command and `carry <command> --help` for its arguments and flags.
 
-`CARRYALL_URL` must name the server. Uploads from agent sessions are labelled "Agent" automatically; set `CARRYALL_AGENT=1` if yours isn't.
+- To transfer a file, run `carry put data.csv` on the source machine. Pass the full `/f/...` link it prints to `carry get` on the destination.
+- If the user shared a file by name, run `carry find data.csv` and pass the matching link to `carry get`. The match may be an older version.
+- If a file upload stops, repeat the same command to resume it. Folders and stdin start over.
 
-```sh
-carry put report.pdf                     # prints name, size and link
-carry put app-release.apk --as koma      # new version of the item "koma"
-carry put dist/                          # packs dist.tar.zst
-carry put https://example.com/spec       # saves a web link
-git diff | carry put - --name fix.patch  # stdin
-carry find invoice march                 # names and text inside files
-carry get koma --to /tmp/                # ID, alias or any Carryall link
-carry get koma --version 2 --to old.apk
-carry ls --from jacurutu
-```
+## Publish updates under one name
 
-- Items are deleted after 14 days. Add `--keep` only when the user asks to keep something.
-- Use `--as` for something you will send again. In the JSON, `latest` always opens the item's newest version and `link` always opens this exact one.
-- If `put` of a file is interrupted, run the same command again and it continues, as long as the file is unchanged. Folders and stdin start over.
-- `get` checks the contents and never replaces a file unless you pass `--force`.
-- `rm` can't be undone. Delete only what you added or were asked to delete.
+Check `carry ls --json` before picking an alias. Each alias belongs to one item across all devices and agents. Reusing it adds a version to that item without warning, even if the files are unrelated.
 
-Add `--json` to any command. `put` prints one object, `find` and `ls` print an array of them:
+Choose 1 to 63 lowercase ASCII letters, digits or hyphens, starting with a letter or digit. Carryall reserves `api`, `f`, `i` and `assets`. Saved web links cannot take new versions.
 
-```json
-{
-  "addedBy": "agent",
-  "alias": "koma",
-  "createdAt": 1798700000000,
-  "expiresAt": 1799909600000,
-  "from": "sietch",
-  "id": "…",
-  "kept": false,
-  "kind": "file",
-  "latest": "https://…/koma/latest",
-  "link": "https://…/f/0123456789abcdef/app-release.apk",
-  "name": "app-release.apk",
-  "sha256": "…",
-  "size": 48211034,
-  "url": null,
-  "version": 3
-}
-```
+Run `carry put data.csv --as readings --json`. Use `link` for these contents or `latest` for a link that follows updates. Only JSON includes the `version` number.
 
-Each `find` result also has `"matches":[{"page":3,"source":"pdf","text":"…"}]`, where `source` is `name`, `text`, `pdf` or `image`. `get` adds `path`.
-
-Failures exit non-zero and, with `--json`, print one object on stderr: `{"error":{"code":"NotFound","message":"Couldn't find koma."}}`.
+If the contents match the latest version, Carryall returns that version without adding one. To undo a confirmed new version, use `carry rm readings --version N`. Omitting `--version` here deletes the entire item.

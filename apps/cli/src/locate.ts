@@ -33,7 +33,7 @@ const contentsAt = Effect.fnUntraced(function* contentsAt(reference: string) {
 const severalItems = (matches: Matches) =>
   new Problem({
     code: "Ambiguous",
-    message: `Several items match. Use one of these: ${[...new Set(matches.map(({ item }) => itemPath(item.id)))].join(", ")}`,
+    message: `Several items match. Check 'carry ls --json' to choose among ${[...new Set(matches.map(({ item }) => itemPath(item.id)))].join(", ")}. With rm, add --version N to delete just one version.`,
   });
 
 const inOneItem = (matches: Matches): Effect.Effect<Matches, Problem> =>

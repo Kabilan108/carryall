@@ -62,7 +62,7 @@ export const explain = Match.type<Failure>().pipe(
     }),
     DriveFull: ({ _tag, freeBytes }) => ({
       code: _tag,
-      message: `The server's drive is too full, with ${sizeLabel(freeBytes)} free.`,
+      message: `The server doesn't have room for this file. It has ${sizeLabel(freeBytes)} free, but holds some back. Try a smaller file or retry later.`,
     }),
     HashMismatch: ({ _tag }) => ({
       code: _tag,
