@@ -61,7 +61,7 @@ internal class DownloadCache(root: File) {
       if (!dir.mkdirs()) throw IOException("Cannot create outgoing folder")
       var delivered = false
       try {
-        val file = File(dir, download.request.fileName)
+        val file = File(dir, download.request.localName)
         if (!temp.renameTo(file)) throw IOException("Cannot move verified file")
         delivered = handoff(file)
         delivered
