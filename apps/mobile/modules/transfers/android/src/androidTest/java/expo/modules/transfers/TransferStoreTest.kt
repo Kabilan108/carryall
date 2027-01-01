@@ -177,6 +177,26 @@ class TransferStoreTest {
     }
   }
 
+  @Test fun cancellingDuringStartupAdvancesToTheNextUpload() = runBlocking {
+    TransferStore(folder.root).use { store ->
+      store.stage(listOf(Source.text("one"), Source.text("two"), Source.text("three")))
+      val ids = store.list().map { it["id"] as String }
+      store.enqueue(ids, "destination")
+      var released = 0
+      for (failure in listOf(CancellationException("Startup cancelled"), IllegalStateException("Not ready"))) {
+        val row = requireNotNull(store.next())
+        assertEquals(ids[released], row.id)
+        assertTrue(store.runAttempt(row, { released++ }) {
+          assertTrue(store.claim(row))
+          store.cancel(row.id, row.token)
+          throw failure
+        })
+      }
+      assertEquals(2, released)
+      assertEquals(ids.last(), store.next()?.id)
+    }
+  }
+
   @Test fun timeoutsDeferWorkButServiceCancellationPropagates() = runBlocking {
     TransferStore(folder.root).use { store ->
       store.stage(listOf(Source.text("saved")))

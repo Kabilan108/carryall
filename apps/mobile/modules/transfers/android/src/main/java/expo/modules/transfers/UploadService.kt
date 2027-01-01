@@ -51,18 +51,22 @@ internal suspend fun TransferStore.runAttempt(
   cleanup: (Reservation) -> Unit,
   dispatch: suspend () -> Unit,
 ): Boolean {
+  var advance = false
   try {
     dispatch()
-    return true
+    advance = true
   } catch (error: Exception) {
     currentCoroutineContext().ensureActive()
-    return false
   } finally {
     withContext(NonCancellable + Dispatchers.IO) {
       release(row)
-      finishCancellation(row)?.let(cleanup)
+      finishCancellation(row)?.let {
+        cleanup(it)
+        advance = true
+      }
     }
   }
+  return advance
 }
 
 private inline fun startIfAllowed(start: () -> Unit): Boolean {
@@ -152,9 +156,9 @@ class UploadService : Service() {
             stopSelfResult(lastStart)
             return@launch
           }
-          val dispatched = store.runAttempt(row, { it.release(origin) }) { runTask(store, row) }
+          val advance = store.runAttempt(row, { it.release(origin) }) { runTask(store, row) }
           current = null
-          if (!dispatched && start == workStart) {
+          if (!advance && start == workStart) {
             stopSelfResult(lastStart)
             return@launch
           }
