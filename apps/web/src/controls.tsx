@@ -93,7 +93,7 @@ export const SearchField = ({
     {onClear && (
       <button
         aria-label="Clear search"
-        className={iconButton}
+        className="text-dim hover:bg-raise hover:text-ink relative mr-1 grid size-8 shrink-0 place-items-center rounded-md after:absolute after:-inset-1.5"
         onClick={onClear}
         type="button"
       >
