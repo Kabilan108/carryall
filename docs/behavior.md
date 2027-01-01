@@ -107,6 +107,10 @@ Bodies are streamed. Nothing holds a whole file in memory.
 - `rm` with an ID, alias or latest link deletes the entire item. A file link or `--version` selects one version. If several items or versions match, `rm` refuses to delete any of them.
 - Results go to stdout. Progress and errors go to stderr. Failures exit nonzero. In JSON, `kind` is `folder` for a folder version, and `get` adds the saved `path`. With `--json`, the CLI suppresses progress and writes errors as `{"error":{"code":"…","message":"…"}}`.
 
+## Android
+
+The [Android app](app.md) uses the same items, versions, search and expiry rules. Sharing opens a confirmation sheet. A name collision requires an explicit choice to add a version. The app saves the selected version after checking its size and SHA-256.
+
 ## Not in this build
 
-Phone app, iPad Shortcut, recording transcripts, tagging, ranking models, MCP, Executor, moving the old file service, NAS copy, app icons from APKs.
+iPad Shortcut, recording transcripts, tagging, ranking models, MCP, Executor, moving the old file service, NAS copy, app icons from APKs.

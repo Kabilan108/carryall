@@ -59,8 +59,11 @@ direnv exec . nix develop .#android -c bash -e -c '
   cd apps/mobile
   if [ ! -x android/gradlew ]; then bun run prebuild; fi
   cd android
-  ./gradlew :transfers:testDebugUnitTest :transfers:connectedDebugAndroidTest
+  ./gradlew :transfers:testDebugUnitTest :transfers:connectedDebugAndroidTest \
+    :downloads:testDebugUnitTest :downloads:connectedDebugAndroidTest
 '
 ```
 
 Confirm the Gradle log names only the selected emulator. Use a synthetic file for the end-to-end check. Share it from Files, confirm that the server has no item until you tap Upload, then compare the downloaded file with the original. Repeat with the screen locked and with Carryall swiped out of Recents. On an emulator with the lock set to None, choose Swipe in Android's screen lock settings to test locking without a PIN. After an explicit force-stop, reopen Carryall to resume.
+
+For downloads, upload two versions of a text file under the same alias. Put a unique word in the first version only. Search for that word on Android, open the result, and save it through the document picker. Compare the saved file with the first version. Cancel another save and make sure a third attempt still opens the picker. Delete only the newer version and check that the alias still serves the original.
