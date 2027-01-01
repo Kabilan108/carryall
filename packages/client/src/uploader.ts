@@ -1,5 +1,10 @@
 import type { CarryallApi } from "@carryall/contracts/api";
-import type { Sha256, Uploaded, UploadId } from "@carryall/contracts/domain";
+import type {
+  Sha256,
+  Upload,
+  Uploaded,
+  UploadId,
+} from "@carryall/contracts/domain";
 import { UploadIncomplete } from "@carryall/contracts/errors";
 import { uploadContentPath } from "@carryall/contracts/routes";
 import { Duration, Effect, Predicate, Schedule, Schema } from "effect";
@@ -31,6 +36,7 @@ export type CreateUpload = Parameters<
 export interface UploadOptions {
   readonly payload: CreateUpload;
   readonly send: SendRange;
+  readonly chunkBytes?: number;
   readonly sha256: Effect.Effect<Sha256 | null>;
   readonly resume: UploadId | null;
   readonly onStarted: (id: UploadId) => Effect.Effect<void>;
@@ -100,7 +106,7 @@ export const upload = Effect.fn("upload")(function* upload(
       Effect.catchTag("NotFound", () => create)
     );
 
-  const { id } = yield* (
+  const begun = yield* (
     options.resume === null ? create : resumeOrCreate(options.resume)
   ).pipe(
     Effect.retry({
@@ -110,9 +116,11 @@ export const upload = Effect.fn("upload")(function* upload(
     })
   );
 
+  const { id } = begun;
   yield* options.onStarted(id);
 
   const sha256 = yield* Effect.cached(options.sha256);
+  let known: Upload | null = begun;
   let stored = -1;
   let failures = 0;
 
@@ -126,12 +134,13 @@ export const upload = Effect.fn("upload")(function* upload(
   };
 
   const sendRestAndFinish = Effect.gen(function* sendRestAndFinish() {
-    let { offset } = yield* uploads.get({ params: { id } });
+    let { offset } = known ?? (yield* uploads.get({ params: { id } }));
+    known = null;
     reached(offset);
 
     while (offset < size) {
       const start = offset;
-      const end = Math.min(start + chunkBytes, size);
+      const end = Math.min(start + (options.chunkBytes ?? chunkBytes), size);
 
       yield* options.send({
         end,

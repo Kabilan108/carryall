@@ -250,6 +250,7 @@ describe("upload", () => {
       assert.deepStrictEqual(result.exit, Exit.succeed(uploaded));
       assert.deepStrictEqual(result.starts, [0, chunkBytes, chunkBytes * 2]);
       assert.deepStrictEqual(server.finishes, [sha256]);
+      assert.strictEqual(server.reads, 0);
       assert.strictEqual(result.progress[0], 0);
       assert.isTrue(result.startedFirst);
       assert.strictEqual(result.progress.at(-1), fileSize);
@@ -317,7 +318,7 @@ describe("upload", () => {
     Effect.gen(function* test() {
       const server = new MemoryServer();
       server.failingReads = 3;
-      const result = yield* run({ server });
+      const result = yield* run({ outcomes: [{ stores: 0 }], server });
 
       assert.isTrue(Exit.isSuccess(result.exit));
       assert.strictEqual(server.reads, 4);
