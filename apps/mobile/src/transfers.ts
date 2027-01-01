@@ -1,12 +1,10 @@
-import { Carryall } from "@carryall/client/api";
 import { TransferFailed } from "@carryall/client/uploader";
-import { failureText } from "@carryall/client/view/failures";
-import { Effect, Option, Schema } from "effect";
+import { Effect, Schema } from "effect";
 import type { EventSubscription } from "expo";
 import { requireNativeModule } from "expo";
 import { AppRegistry } from "react-native";
 
-import { Destination, Job, runTransfer } from "./job.ts";
+import { Job, runTransfer, transferProblem } from "./job.ts";
 import { clientLayer } from "./platform.ts";
 
 declare const process: {
@@ -36,10 +34,10 @@ interface Transfers {
     name: E,
     listener: Events[E]
   ) => EventSubscription;
-  readonly ready: () => void;
+  readonly ready: (server: string) => void;
   readonly list: () => Promise<readonly Job[]>;
-  readonly importFiles: (uris: string[]) => Promise<void>;
-  readonly enqueue: (id: string, options: string) => Promise<void>;
+  readonly importFiles: (uris: string[]) => Promise<boolean>;
+  readonly enqueue: (ids: string[], options: string) => Promise<void>;
   readonly started: (attempt: string, uploadId: string) => Promise<void>;
   readonly sendRange: (
     attempt: string,
@@ -136,7 +134,7 @@ AppRegistry.registerHeadlessTask("CarryallUpload", () => (data) => {
 
   return Effect.runPromise(
     execute(attempt).pipe(
-      Effect.mapError(failureText),
+      Effect.mapError(transferProblem),
       Effect.matchEffect({
         onSuccess: () => Effect.void,
         onFailure: (message) =>
@@ -151,20 +149,7 @@ AppRegistry.registerHeadlessTask("CarryallUpload", () => (data) => {
   );
 });
 
-transfers.ready();
+transfers.ready(origin);
 
-export const cancel = Effect.fn("mobile.cancel")(function* cancel(job: Job) {
-  yield* Effect.promise(() => transfers.cancel(job.id));
-  const id = job.uploadId;
-
-  if (id !== undefined && job.options !== undefined) {
-    const saved = Schema.decodeOption(Destination)(job.options);
-
-    if (Option.isSome(saved) && saved.value.origin === origin) {
-      const { uploads } = yield* Carryall;
-      yield* uploads
-        .cancel({ params: { id } })
-        .pipe(Effect.timeout("5 seconds"), Effect.ignore);
-    }
-  }
-}, Effect.provide(layer));
+export const cancel = (job: Job) =>
+  Effect.promise(() => transfers.cancel(job.id));

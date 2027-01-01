@@ -39,10 +39,10 @@ class TransferStoreTest {
       assertNotEquals(rows[0]["batch"], rows[2]["batch"])
       assertNull(store.next())
       val id = rows[2]["id"] as String
-      store.enqueue(id, "destination")
+      store.enqueue(listOf(id), "destination")
       assertTrue(store.claim(requireNotNull(store.next())))
       store.started(store.list().last()["attempt"] as String, "upload")
-      store.enqueue(rows[0]["id"] as String, "other")
+      store.enqueue(listOf(rows[0]["id"] as String), "other")
       id
     }
     val orphan = File(root, "sources/orphan").apply { writeText("interrupted staging") }
@@ -55,12 +55,12 @@ class TransferStoreTest {
       assertTrue(store.claim(original))
       store.fail(original, "offline")
       assertNotEquals(active, store.next()?.id)
-      store.enqueue(active, "destination")
+      store.enqueue(listOf(active), "destination")
       assertEquals("upload", store.list().last()["uploadId"])
-      store.remove(active)
+      store.cancel(active)
       assertFalse(File(root, "sources/" + active).exists())
       assertFalse(store.claim(original))
-      assertThrows(IllegalStateException::class.java) { store.started(active, "late") }
+      assertThrows(IllegalStateException::class.java) { store.started(original.token, "late") }
       assertEquals(2, store.list().size)
     }
   }
@@ -69,11 +69,11 @@ class TransferStoreTest {
     TransferStore(folder.root).use { store ->
       store.stage(listOf(Source.text("hello")))
       val id = store.list().single()["id"] as String
-      store.enqueue(id, "destination")
+      store.enqueue(listOf(id), "destination")
       val first = requireNotNull(store.next())
       assertTrue(store.claim(first))
       store.fail(first, "offline")
-      store.enqueue(id, "destination")
+      store.enqueue(listOf(id), "destination")
       val retry = requireNotNull(store.next())
       assertTrue(store.claim(retry))
       store.fail(first, "late callback")
@@ -87,7 +87,7 @@ class TransferStoreTest {
     TransferStore(folder.root).use { store ->
       store.stage(listOf(Source.text("hello")))
       val id = store.list().single()["id"] as String
-      store.enqueue(id, "destination")
+      store.enqueue(listOf(id), "destination")
       val first = requireNotNull(store.next())
       assertTrue(store.claim(first))
       store.started(first.token, "pending")
@@ -113,6 +113,7 @@ class TransferStoreTest {
       store.release(first)
       store.fail(first.token, "late failure")
       store.complete(first.token)
+      assertNull(store.cancel(id, first.token))
       assertThrows(IllegalStateException::class.java) { store.started(first.token, "late") }
       assertThrows(IllegalStateException::class.java) { store.sendRange(first.token, "bad", 0, 5) }
       assertTrue(store.sending(retry))
@@ -126,7 +127,7 @@ class TransferStoreTest {
   @Test fun coldRestartWithNoRuntimePreservesTheReservationAndRemainingQueue() {
     TransferStore(folder.root).use { store ->
       store.stage(listOf(Source.text("first"), Source.text("second")))
-      store.list().forEach { store.enqueue(it["id"] as String, "saved") }
+      store.list().forEach { store.enqueue(listOf(it["id"] as String), "saved") }
       val active = requireNotNull(store.next())
       assertTrue(store.claim(active))
       store.started(active.token, "pending")
@@ -162,13 +163,58 @@ class TransferStoreTest {
     TransferStore(folder.root).use { store ->
       store.stage(listOf(Source.text("first"), Source.text("second")))
       for (row in store.list()) {
-        store.enqueue(row["id"] as String, "destination")
+        store.enqueue(listOf(row["id"] as String), "destination")
         UploadService.start(restricted)
       }
     }
     TransferStore(folder.root).use { store ->
       assertEquals(listOf("queued", "queued"), store.list().map { it["state"] })
       assertTrue(store.claim(requireNotNull(store.next())))
+    }
+  }
+
+  @Test fun confirmationIsAtomicAndEditsRetireOnlyThePreviousReservation() {
+    TransferStore(folder.root).use { store ->
+      store.stage(listOf(Source.text("left"), Source.text("right")))
+      val ids = store.list().map { it["id"] as String }
+      assertThrows(IllegalStateException::class.java) {
+        store.enqueue(ids + "missing", "first choice")
+      }
+      assertEquals(listOf("draft", "draft"), store.list().map { it["state"] })
+      store.enqueue(ids, "first choice")
+      val first = requireNotNull(store.next())
+      assertTrue(store.claim(first))
+      store.started(first.token, "reservation")
+      store.fail(first, "offline")
+      assertTrue(store.enqueue(listOf(first.id), "first choice").isEmpty())
+      assertEquals("reservation", store.list().first()["uploadId"])
+      val retry = requireNotNull(store.next())
+      assertTrue(store.claim(retry))
+      store.fail(retry, "alias taken")
+      val retired = store.enqueue(listOf(first.id), "edited choice").single()
+      assertEquals("reservation", retired.uploadId)
+      assertEquals("first choice", retired.options)
+      assertNull(store.list().first()["uploadId"])
+      assertEquals("first choice", store.list().last()["options"])
+      assertEquals("left", File(folder.root, "sources/" + first.id).readText())
+      val edited = requireNotNull(store.next())
+      assertTrue(store.claim(edited))
+      store.started(edited.token, "new reservation")
+      assertEquals("new reservation", store.cancel(first.id, edited.token)?.uploadId)
+      assertNull(store.cancel(first.id))
+      assertFalse(File(folder.root, "sources/" + first.id).exists())
+      assertEquals(ids.last(), store.next()?.id)
+    }
+  }
+
+  @Test fun reportsInsufficientSpaceAndRemovesTheWholePartialBatch() {
+    TransferStore(folder.root).use { store ->
+      val full = Source.file("full", null) { throw IOException("ENOSPC") }
+      assertThrows(InsufficientSpace::class.java) {
+        store.stage(listOf(Source.text("first"), full))
+      }
+      assertTrue(store.list().isEmpty())
+      assertTrue(requireNotNull(File(folder.root, "sources").list()).isEmpty())
     }
   }
 

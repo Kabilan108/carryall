@@ -2,9 +2,11 @@ package expo.modules.transfers
 
 import java.io.EOFException
 import java.io.File
+import java.io.IOException
 import java.io.RandomAccessFile
 import java.util.concurrent.TimeUnit
 import okhttp3.Call
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -18,6 +20,20 @@ internal object Range {
     .retryOnConnectionFailure(false)
     .writeTimeout(60, TimeUnit.SECONDS)
     .build()
+
+  fun cancel(origin: String, uploadId: String) {
+    if (uploadId.isBlank() || uploadId == "." || uploadId == "..") return
+    val url = origin.toHttpUrlOrNull()?.newBuilder()
+      ?.addPathSegments("api/uploads")?.addPathSegment(uploadId)?.build() ?: return
+    val request = Request.Builder().url(url).header("x-carryall", "1").delete().build()
+    val call = client.newCall(request)
+    call.timeout().timeout(5, TimeUnit.SECONDS)
+    try {
+      call.execute().close()
+    } catch (_: IOException) {
+      return
+    }
+  }
 
   fun patch(file: File, url: String, start: Long, end: Long, progress: (Long) -> Unit): Call {
     require(start >= 0 && start < end && end <= file.length()) { "Invalid upload range" }

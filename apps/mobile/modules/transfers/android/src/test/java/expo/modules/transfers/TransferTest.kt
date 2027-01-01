@@ -4,6 +4,7 @@ import java.io.InputStream
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 import kotlinx.coroutines.CancellationException
@@ -130,6 +131,30 @@ class TransferTest {
     assertThrows(IllegalArgumentException::class.java) {
       Range.patch(file, "https://example.org/", 0, file.length() + 1) {}
     }
+  }
+
+  @Test fun cancellationDeletesOnlyTheNamedReservationAndSurvivesAnOfflineServer() {
+    val origin = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
+      server.soTimeout = 5000
+      val url = "http://127.0.0.1:" + server.localPort
+      val request = FutureTask {
+        server.accept().use { socket ->
+          socket.soTimeout = 5000
+          val reader = socket.getInputStream().bufferedReader()
+          val headers = generateSequence { reader.readLine() }.takeWhile { it.isNotEmpty() }.toList()
+          val response = "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n"
+          socket.getOutputStream().write(response.toByteArray())
+          headers
+        }
+      }
+      thread(isDaemon = true) { request.run() }
+      Range.cancel(url, "saved")
+      val headers = request.get(5, TimeUnit.SECONDS)
+      assertEquals("DELETE /api/uploads/saved HTTP/1.1", headers.first())
+      assertTrue(headers.contains("x-carryall: 1"))
+      url
+    }
+    Range.cancel(origin, "offline")
   }
 
   @Test fun passesThroughRedirectStatusWithoutFollowingIt() {

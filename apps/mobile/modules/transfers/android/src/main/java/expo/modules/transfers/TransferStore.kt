@@ -11,6 +11,7 @@ import java.io.IOException
 import java.util.UUID
 import kotlinx.coroutines.flow.MutableStateFlow
 import okhttp3.Call
+import org.json.JSONObject
 
 internal class InsufficientSpace(cause: Throwable) : IOException("Not enough space on this device", cause)
 
@@ -18,6 +19,14 @@ internal class Upload(val id: String, val fileName: String, val size: Long) {
   val token = UUID.randomUUID().toString()
 }
 internal data class Progress(val token: String, val sent: Long)
+
+internal class Reservation(val options: String?, val uploadId: String?) {
+  fun release(origin: String?) {
+    if (origin == null || options == null || uploadId == null) return
+    val saved = runCatching { JSONObject(options).getString("origin") }.getOrNull()
+    if (origin == saved) Range.cancel(origin, uploadId)
+  }
+}
 
 internal class TransferStore(root: File) : AutoCloseable {
   private val files = File(root, "sources").apply { mkdirs() }
@@ -103,22 +112,37 @@ internal class TransferStore(root: File) : AutoCloseable {
       }
     }
 
-  @Synchronized
-  fun enqueue(id: String, options: String) {
-    require(options.isNotBlank())
-    val previous = db.rawQuery(
-      "SELECT options FROM transfers WHERE id = ? AND state IN ('draft', 'failed')", arrayOf(id)
-    ).use { cursor ->
-      check(cursor.moveToFirst()) { "Transfer is missing or already queued" }
-      cursor.getString(0)
+  private fun reservation(id: String): Reservation? =
+    db.rawQuery("SELECT options, uploadId FROM transfers WHERE id = ?", arrayOf(id)).use { cursor ->
+      if (cursor.moveToFirst()) Reservation(cursor.getString(0), cursor.getString(1)) else null
     }
-    db.update("transfers", ContentValues().apply {
-      put("state", "queued")
-      put("options", options)
-      putNull("problem")
-      if (previous != options) putNull("uploadId")
-    }, "id = ?", arrayOf(id))
+
+  @Synchronized
+  fun enqueue(ids: List<String>, options: String): List<Reservation> {
+    require(ids.isNotEmpty() && options.isNotBlank())
+    val retired = mutableListOf<Reservation>()
+    db.beginTransaction()
+    try {
+      for (id in ids) {
+        val previous = checkNotNull(reservation(id)) { "Transfer is missing" }
+        val values = ContentValues().apply {
+          put("state", "queued")
+          put("options", options)
+          putNull("problem")
+          if (previous.options != options) {
+            putNull("uploadId")
+            if (previous.uploadId != null) retired.add(previous)
+          }
+        }
+        check(db.update("transfers", values,
+          "id = ? AND state IN ('draft', 'failed')", arrayOf(id)) == 1) { "Already queued" }
+      }
+      db.setTransactionSuccessful()
+    } finally {
+      db.endTransaction()
+    }
     changes.value++
+    return retired
   }
 
   @Synchronized
@@ -205,7 +229,14 @@ internal class TransferStore(root: File) : AutoCloseable {
   }
 
   @Synchronized
-  fun remove(id: String) {
+  fun cancel(id: String, token: String? = null): Reservation? {
+    if (token != null && (attempt?.token != token || attempt?.id != id)) return null
+    val pending = reservation(id) ?: return null
+    remove(id)
+    return pending
+  }
+
+  private fun remove(id: String) {
     if (db.delete("transfers", "id = ?", arrayOf(id)) > 0) {
       stop(id)
       File(files, id).delete()

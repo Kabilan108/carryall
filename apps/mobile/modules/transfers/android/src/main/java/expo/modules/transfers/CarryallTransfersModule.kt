@@ -38,21 +38,29 @@ class CarryallTransfersModule : Module() {
 
     OnDestroy { listeners.cancel() }
 
-    Function("ready") {
-      UploadService.ready(checkNotNull(appContext.reactContext))
+    Function("ready") { origin: String ->
+      UploadService.ready(checkNotNull(appContext.reactContext), origin)
     }
 
     AsyncFunction("list") { store.list() }
 
     AsyncFunction("importFiles") Coroutine { uris: List<String> ->
       withContext(Dispatchers.IO) {
-        store.stage(uris.map { context.document(Uri.parse(it)) })
+        try {
+          store.stage(uris.map { context.document(Uri.parse(it)) })
+          true
+        } catch (_: InsufficientSpace) {
+          false
+        }
       }
     }
 
-    AsyncFunction("enqueue") { id: String, options: String ->
-      store.enqueue(id, options)
-      UploadService.start(context)
+    AsyncFunction("enqueue") Coroutine { ids: List<String>, options: String ->
+      val application = context
+      withContext(Dispatchers.IO) {
+        store.enqueue(ids, options).forEach { it.release(UploadService.origin) }
+        UploadService.start(application)
+      }
     }
 
     AsyncFunction("started") { token: String, uploadId: String -> store.started(token, uploadId) }
@@ -63,7 +71,9 @@ class CarryallTransfersModule : Module() {
 
     AsyncFunction("complete") { token: String -> store.complete(token) }
     AsyncFunction("fail") { token: String, problem: String -> store.fail(token, problem) }
-    AsyncFunction("cancel") { id: String -> store.remove(id) }
+    AsyncFunction("cancel") Coroutine { id: String ->
+      withContext(Dispatchers.IO) { store.cancel(id)?.release(UploadService.origin) }
+    }
 
     AsyncFunction("recover") {
       if (store.next() != null) UploadService.start(context)
