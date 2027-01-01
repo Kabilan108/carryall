@@ -7,13 +7,33 @@ import { StatusBar } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
+import { useDownloads } from "./downloads.tsx";
+import { Drawer } from "./drawer.tsx";
 import { Gallery } from "./gallery.tsx";
 import { mobileApp } from "./platform.ts";
+import { Preview } from "./preview.tsx";
 import { ShareInbox, pickFiles } from "./share-inbox.tsx";
 import { useTheme } from "./theme.ts";
 import { origin } from "./transfers.ts";
 
 const app = mobileApp(origin);
+
+const Home = () => {
+  const { onAction, overlay } = useDownloads(app);
+
+  return (
+    <>
+      <Gallery app={app} onAdd={pickFiles} />
+      <ShareInbox app={app} />
+      <Drawer
+        app={app}
+        onAction={onAction}
+        renderPreview={(entry) => <Preview app={app} entry={entry} />}
+      />
+      {overlay}
+    </>
+  );
+};
 
 export default function App() {
   const colors = useTheme();
@@ -29,12 +49,7 @@ export default function App() {
       <StatusBar barStyle="light-content" />
       <SafeAreaProvider>
         <RegistryProvider>
-          {(ready || error !== null) && (
-            <>
-              <Gallery app={app} onAdd={pickFiles} />
-              <ShareInbox app={app} />
-            </>
-          )}
+          {(ready || error !== null) && <Home />}
         </RegistryProvider>
       </SafeAreaProvider>
     </GestureHandlerRootView>
