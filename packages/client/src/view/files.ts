@@ -111,13 +111,31 @@ export const senderNames: Readonly<Record<Sender, string>> = {
   you: "You",
 };
 
+const twoDigits = (value: number): string => String(value).padStart(2, "0");
+
+export const lengthLabel = (seconds: number): string => {
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor(seconds / 60) % 60;
+  const rest = twoDigits(seconds % 60);
+
+  return hours === 0
+    ? `${minutes}:${rest}`
+    : `${hours}:${twoDigits(minutes)}:${rest}`;
+};
+
+const withLength = (text: string, { seconds }: Version): string =>
+  seconds === null ? text : `${text}, ${lengthLabel(seconds)}`;
+
+export const typeLabel = (item: Item, version: Version): string =>
+  withLength(typeNames[typeOf(item, version)], version);
+
 export const detailLabel = (item: Item, version: Version): string => {
   if (hasVersions(item)) {
-    return `Version ${version.number}`;
+    return withLength(`Version ${version.number}`, version);
   }
 
   return version.pageCount === null
-    ? typeNames[typeOf(item, version)]
+    ? typeLabel(item, version)
     : plural(version.pageCount, "page");
 };
 
@@ -127,7 +145,7 @@ export const sizeOrType = (item: Item, version: Version): string =>
 export const versionAndSize = (item: Item, version: Version): string =>
   hasVersions(item)
     ? `Version ${version.number}, ${sizeLabel(version.size)}`
-    : sizeOrType(item, version);
+    : withLength(sizeOrType(item, version), version);
 
 export const downloadLabel = (type: FileType): string => {
   if (type === "android") {
@@ -196,6 +214,12 @@ export interface FileLink {
   readonly text: string;
 }
 
+const shortHost = (origin: string): string => {
+  const host = origin.replace(/^https?:\/\//u, "");
+
+  return /^[\d.:[\]]+$/u.test(host) ? host : host.replace(/[.:].*$/u, "");
+};
+
 const withoutScheme = (url: string): string =>
   url.replace(/^https?:\/\//iu, "");
 
@@ -210,20 +234,44 @@ export const linksOf = (
     return [{ label: null, text: withoutScheme(address), url: address }];
   }
 
-  const linkTo = (label: string | null, path: string): FileLink => ({
+  const linkTo = (
+    label: string | null,
+    path: string,
+    shown: string
+  ): FileLink => ({
     label,
-    text: withoutScheme(`${origin}${decodeURIComponent(path)}`),
+    text: `${shortHost(origin)}${shown}`,
     url: `${origin}${path}`,
   });
 
   const exact = filePathOf(version);
+  const newest = newestPath(item);
+  const shownExact = exact.slice(0, exact.lastIndexOf("/"));
+
+  const shownNewest =
+    item.alias === null
+      ? newest.replace(/^(?<start>\/i\/.{8}).*(?=\/latest$)/u, "$<start>…")
+      : newest;
 
   return hasVersions(item)
     ? [
-        linkTo(`Always version ${version.number}`, exact),
-        linkTo("Always the newest version", newestPath(item)),
+        linkTo(`Always version ${version.number}`, exact, shownExact),
+        linkTo("Always the newest version", newest, shownNewest),
       ]
-    : [linkTo(null, exact)];
+    : [linkTo(null, exact, shownExact)];
+};
+
+const newestShown = 5;
+
+export const shownVersions = (
+  item: Item,
+  selected: Version
+): readonly Version[] => {
+  const versions = newestFirst(item);
+
+  return versions.filter(
+    ({ number }, index) => index < newestShown || number === selected.number
+  );
 };
 
 export const shorten = (name: string, longest: number): string =>

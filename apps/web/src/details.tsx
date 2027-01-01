@@ -138,7 +138,7 @@ const LinkRow = ({
       {link.label !== null && (
         <small className="text-note text-dim">{link.label}</small>
       )}
-      <span className="text-ink font-medium wrap-anywhere">{link.text}</span>
+      <span className="text-ink truncate font-medium">{link.text}</span>
     </span>
     <Copy aria-hidden className="size-[18px] shrink-0" />
   </button>
@@ -228,7 +228,7 @@ export const DeleteButton = ({ item, version }: Chosen): ReactNode => {
 
   return (
     <button
-      className="text-dim hover:bg-raise hover:text-ink mt-3 -ml-2 inline-flex h-9 items-center gap-2 rounded-lg px-2 font-medium max-[700px]:h-12 pointer-coarse:min-h-11"
+      className="text-danger hover:bg-raise mt-3 -ml-2 inline-flex h-9 items-center gap-2 rounded-lg px-2 font-medium max-[700px]:h-12 pointer-coarse:min-h-11"
       onClick={() => {
         ask({ item, version });
       }}

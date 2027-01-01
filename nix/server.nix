@@ -10,6 +10,7 @@
   coreutils,
   ffmpeg-headless,
   gyre-fonts,
+  libarchive,
   liberation_ttf,
   noto-fonts-cjk-sans,
   poppler-utils,
@@ -62,6 +63,7 @@ stdenvNoCC.mkDerivation (finalAttrs: {
         lib.makeBinPath [
           coreutils
           ffmpeg-headless
+          libarchive
           poppler-utils
           (tesseract.override { enableLanguages = [ "eng" ]; })
           vips

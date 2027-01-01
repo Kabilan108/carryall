@@ -1,5 +1,6 @@
 import { CarryallApi, ItemList } from "@carryall/contracts/api";
 import { Status } from "@carryall/contracts/domain";
+import { NotFound } from "@carryall/contracts/errors";
 import { Effect, Layer } from "effect";
 import { HttpApiBuilder } from "effect/http-api";
 
@@ -24,6 +25,15 @@ const ItemHandlers = HttpApiBuilder.group(
       addLink: Effect.fnUntraced(function* addLink({ payload }) {
         return yield* uploads.addLink(payload, yield* Caller);
       }, Effect.ensuring(processing.wake)),
+      contents: Effect.fnUntraced(function* contents({ params }) {
+        const { versions } = yield* items.get(params.id);
+
+        const found = versions.find(({ number }) => number === params.number);
+
+        return found === undefined
+          ? yield* new NotFound({ what: "version" })
+          : yield* processing.contents(found.sha256);
+      }),
       foundText: ({ params, query }) =>
         search.foundText(params.id, params.number, query.q),
       get: ({ params }) => items.get(params.id),

@@ -50,6 +50,7 @@ const item = new Item({
       mediaType: "application/octet-stream",
       number: 1,
       pageCount: null,
+      seconds: null,
       sha256,
       size: fileSize,
       thumbnail: "none",

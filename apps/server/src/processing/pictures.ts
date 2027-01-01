@@ -76,7 +76,7 @@ const drawFrame = (from: string, to: string) =>
     to,
   ]);
 
-const store = Effect.fnUntraced(function* store<E, R>(
+export const store = Effect.fnUntraced(function* store<E, R>(
   blob: Blob,
   name: string,
   draw: (to: string) => Effect.Effect<unknown, E, R>
@@ -95,7 +95,11 @@ export const drawThumbnail = Effect.fn("Pictures.drawThumbnail")(
   function* drawThumbnail(blob: Blob) {
     const kind = yield* kindOf(blob);
 
-    if (kind === "other" || (kind === "image" && (yield* isTooLarge(blob)))) {
+    if (
+      kind === "audio" ||
+      kind === "other" ||
+      (kind === "image" && (yield* isTooLarge(blob)))
+    ) {
       return "none" as const;
     }
 

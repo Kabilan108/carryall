@@ -49,6 +49,7 @@ const fileItem = (id: string, fileName: string, daysAgo = 0): Item => {
         mediaType: "text/plain",
         number: 1,
         pageCount: null,
+        seconds: null,
         sha256: Sha256.make("a".repeat(64)),
         size: 10,
         thumbnail: "none",

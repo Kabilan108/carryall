@@ -125,7 +125,8 @@ const make = Effect.gen(function* make() {
       WHERE steps.sha256 = versions.sha256 AND name = 'thumbnail'
     ) WHEN 'done' THEN 'ready' WHEN 'none' THEN 'none' WHEN 'failed' THEN 'none'
       ELSE 'pending' END AS thumbnail,
-    (SELECT pageCount FROM blobs WHERE blobs.sha256 = versions.sha256) AS pageCount`;
+    (SELECT pageCount FROM blobs WHERE blobs.sha256 = versions.sha256) AS pageCount,
+    (SELECT seconds FROM blobs WHERE blobs.sha256 = versions.sha256) AS seconds`;
 
   const versionRows = SqlSchema.findAll({
     Request: Schema.Void,

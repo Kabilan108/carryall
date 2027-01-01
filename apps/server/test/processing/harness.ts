@@ -101,7 +101,7 @@ export const start = Effect.fnUntraced(function* start(data: string) {
     const rows = yield* eventually(
       stepsOf(sha256),
       (found) =>
-        found.length === 3 &&
+        found.length === 4 &&
         found.every(({ state }) => state !== "started" && state !== "waiting")
     );
 

@@ -50,6 +50,42 @@ const countPages = Effect.fn("Steps.countPages")(function* countPages(
   return "done";
 });
 
+const measureLength = Effect.fn("Steps.measureLength")(function* measureLength(
+  blob: Blob
+) {
+  const kind = yield* kindOf(blob);
+
+  if (kind !== "audio" && kind !== "video") {
+    return "none";
+  }
+
+  const sql = yield* SqlClient.SqlClient;
+
+  const [length] = yield* runTool("ffprobe", [
+    "-v",
+    "error",
+    "-protocol_whitelist",
+    "file",
+    "-format_whitelist",
+    "mov,matroska,avi,mp3,aac,flac,ogg,wav",
+    "-show_entries",
+    "format=duration",
+    "-of",
+    "default=noprint_wrappers=1:nokey=1",
+    `file:${blob.path}`,
+  ]);
+
+  const seconds = Math.round(Number(length));
+
+  if (!Number.isSafeInteger(seconds)) {
+    return "none";
+  }
+
+  yield* sql`UPDATE blobs SET seconds = ${seconds} WHERE sha256 = ${blob.sha256}`;
+
+  return "done";
+});
+
 const indexText = Effect.fn("Steps.indexText")(function* indexText(
   blob: Blob,
   claim: string
@@ -91,6 +127,7 @@ export const steps: readonly Step[] = [
     visibleOutcomes: ["done", "failed", "none"],
   },
   { name: "pages", run: countPages, visibleOutcomes: ["done"] },
+  { name: "length", run: measureLength, visibleOutcomes: ["done"] },
   { name: "text", run: indexText, visibleOutcomes: [] },
 ];
 

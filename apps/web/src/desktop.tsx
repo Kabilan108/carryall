@@ -9,15 +9,14 @@ import {
   newestFirst,
   previewOf,
   sizeOrType,
-  typeNames,
-  typeOf,
+  typeLabel,
 } from "@carryall/client/view/files";
 import type { Entry } from "@carryall/client/view/listing";
 import { entryAt } from "@carryall/client/view/listing";
 import type { ItemId, Match } from "@carryall/contracts/domain";
 import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
 import type { LucideIcon } from "lucide-react";
-import { Copy, LayoutGrid, List, Plus, X } from "lucide-react";
+import { LayoutGrid, Link, List, Plus, X } from "lucide-react";
 import type { ReactNode } from "react";
 import {
   Fragment,
@@ -28,6 +27,7 @@ import {
 } from "react";
 
 import { Uploads, useFilePicker } from "./adding.tsx";
+import { ContentsList } from "./contents.tsx";
 import {
   iconButton,
   Modal,
@@ -185,6 +185,10 @@ const Hero = ({
     );
   }
 
+  if (version.folder) {
+    return <ContentsList item={item} key={version.number} version={version} />;
+  }
+
   const picture =
     preview === "picture" && !match?.box ? (
       <Picture
@@ -253,7 +257,7 @@ const Side = ({
         {nameOf(item, version)}
       </h2>
       <p className="text-dim">
-        {typeNames[typeOf(item, version)]}
+        {typeLabel(item, version)}
         {item.kind === "link" ? "" : `, ${sizeOrType(item, version)}`}
         {hasVersions(item) ? `, version ${version.number}` : ""}
       </p>
@@ -266,14 +270,14 @@ const Side = ({
         />
         <button
           aria-label="Copy link"
-          className={`${iconButton} text-ink inset-ring-edge inset-ring`}
+          className={iconButton}
           onClick={() => {
             copy(linksOf(item, version, app.origin)[0].url);
           }}
           title="Copy link"
           type="button"
         >
-          <Copy aria-hidden className="size-[18px]" />
+          <Link aria-hidden className="size-[18px]" />
         </button>
       </div>
       <dl className="[&>dt]:text-dim mt-[18px] grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 [&>dd]:text-right">
@@ -351,6 +355,30 @@ export const Desktop = ({
   };
 
   useEscape(open && !drawer, deselect);
+
+  const clickAway = useEffectEvent(({ target }: MouseEvent) => {
+    if (
+      open &&
+      !drawer &&
+      target instanceof Element &&
+      target.isConnected &&
+      target.closest("a, aside, button, dialog, input, label") === null
+    ) {
+      deselect();
+    }
+  });
+
+  useEffect(() => {
+    const listen = (event: MouseEvent) => {
+      clickAway(event);
+    };
+
+    document.addEventListener("click", listen);
+
+    return () => {
+      document.removeEventListener("click", listen);
+    };
+  }, []);
 
   const leaveItem = useEffectEvent(() => {
     clearSelection({ id: null, version: null });

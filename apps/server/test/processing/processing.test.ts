@@ -20,7 +20,7 @@ describe("processing", { timeout: 60_000 }, () => {
         yield* eventually(
           stepsOf(dark),
           (rows) =>
-            rows.length === 3 &&
+            rows.length === 4 &&
             rows.every(
               ({ name, state }) => (name === "text") === (state === "started")
             )
@@ -41,6 +41,7 @@ describe("processing", { timeout: 60_000 }, () => {
         [
           ["thumbnail", "done", 1],
           ["pages", "none", 1],
+          ["length", "none", 1],
           ["text", "done", 2],
         ]
       );
@@ -49,7 +50,8 @@ describe("processing", { timeout: 60_000 }, () => {
 
       assert.isTrue(
         (yield* stepsOf(locked)).every(
-          ({ attempts, state }) => attempts === 1 && state === "failed"
+          ({ attempts, name, state }) =>
+            attempts === 1 && state === (name === "length" ? "none" : "failed")
         )
       );
     }).pipe(Effect.provide(TestPlatform))

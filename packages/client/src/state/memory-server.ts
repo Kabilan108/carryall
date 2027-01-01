@@ -1,6 +1,7 @@
 import { CarryallApi, ItemList } from "@carryall/contracts/api";
 import type { ItemKind, SearchHit, Sender } from "@carryall/contracts/domain";
 import {
+  ArchiveContents,
   FoundText,
   Item,
   ItemId,
@@ -110,6 +111,7 @@ export class MemoryServer {
       mediaType: details.mediaType,
       number,
       pageCount: null,
+      seconds: null,
       sha256: Sha256.make(
         this.#lastId.toString(16).padStart(16, "0").repeat(4)
       ),
@@ -153,6 +155,11 @@ export class MemoryServer {
               )
             : Effect.fail(new Refused({ reason: this.refusing }));
         })
+        .handle("contents", ({ params }) =>
+          this.#find(params.id).pipe(
+            Effect.map(() => new ArchiveContents({ entries: [], total: 0 }))
+          )
+        )
         .handle("foundText", ({ params, query }) =>
           this.#find(params.id).pipe(
             Effect.map(

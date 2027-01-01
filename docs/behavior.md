@@ -75,11 +75,14 @@ Bodies are streamed. Nothing holds a whole file in memory.
 
 ## Page
 
-- Nothing is selected until the user picks a file. Picking it again, Escape or Close clears it.
+- Nothing is selected until the user picks a file. Picking it again, Escape, Close or clicking an empty part of the page clears it. Clicking another file shows that one instead.
 - A wide window shows a picked file in a panel over the right of the list. Opening or closing it never moves the list. A phone shows it in a drawer: pull it up for details, down to put it away.
 - Wide windows switch between gallery and list, and remember the choice in that browser.
 - Folders show as folders, without `.tar.zst`. Downloading one from the page still gives the archive.
 - Opening a search result goes to the match and marks it, in text files as well as images and PDFs. A long text file shows only the part around the match.
+
+- A folder shows what is at its top level. `/api/items/<id>/versions/<number>/contents` has the list, and also works for zip and tar archives. An archive holding one folder lists what is in that folder.
+- Recordings and videos say how long they are.
 
 ## Command line
 

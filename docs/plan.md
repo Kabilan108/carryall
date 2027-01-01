@@ -57,7 +57,7 @@
 
 ## Later
 
-- React Native phone app with a share menu, then an iPad Shortcut. Until then both can upload through the page.
+- React Native phone app with a share menu, then an iPad Shortcut. `app.md` has the notes for it. Until then both can upload through the page.
 - Recording transcripts through Siren.
 - **Image tags.** Each new version goes through a list of background steps, such as thumbnail and text. Tagging is one more step on that list, and old files can be run through it later.
 - **Better search order.** Published results on Jev for this are mixed. I'd compare it with plain search on about 30 of your real searches first. Jev is a hosted service that reads text only, so using it sends file text to an outside company. For images, an open model such as imajev could run on sietch.

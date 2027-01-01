@@ -47,6 +47,9 @@ export class Version extends Schema.Class<Version>("Version")({
   expiresAt: Schema.NullOr(EpochMillis),
   thumbnail: Processing,
   pageCount: Schema.NullOr(Schema.Int),
+  seconds: Schema.NullOr(Schema.Int).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed(null))
+  ),
 }) {}
 
 export class Item extends Schema.Class<Item>("Item")({
@@ -81,6 +84,21 @@ export class SearchHit extends Schema.Class<SearchHit>("SearchHit")({
   itemId: ItemId,
   version: Schema.Int,
   matches: Schema.NonEmptyArray(Match),
+}) {}
+
+export const ArchiveEntry = Schema.Struct({
+  name: Schema.String,
+  folder: Schema.Boolean,
+  size: Schema.Int,
+});
+
+export type ArchiveEntry = typeof ArchiveEntry.Type;
+
+export class ArchiveContents extends Schema.Class<ArchiveContents>(
+  "ArchiveContents"
+)({
+  entries: Schema.Array(ArchiveEntry),
+  total: Schema.Int,
 }) {}
 
 export class FoundText extends Schema.Class<FoundText>("FoundText")({

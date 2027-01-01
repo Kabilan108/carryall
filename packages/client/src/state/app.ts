@@ -293,6 +293,19 @@ export const createApp = (platform: Platform) => {
 
   const textPreview = startOf(textPreviewBytes);
 
+  const contentsOf = Atom.family(
+    ({ id, number }: Pick<TextSpot, "id" | "number">) =>
+      runtime
+        .atom(
+          Effect.gen(function* readContents() {
+            const { items: api } = yield* Carryall;
+
+            return yield* api.contents({ params: { id, number } });
+          })
+        )
+        .pipe(Atom.setIdleTTL("5 minutes"))
+  );
+
   const foundText = Atom.family(({ id, number, words }: TextSpot) =>
     runtime
       .atom(
@@ -314,6 +327,7 @@ export const createApp = (platform: Platform) => {
     ...items,
     ...transfers,
     contents,
+    contentsOf,
     copyLink,
     deleting,
     device,

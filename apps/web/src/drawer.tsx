@@ -4,6 +4,7 @@ import {
   nameOf,
   newestFirst,
   previewOf,
+  shownVersions,
   typeOf,
   versionAndSize,
 } from "@carryall/client/view/files";
@@ -14,6 +15,7 @@ import { ChevronDown, Eye, X } from "lucide-react";
 import type { ComponentProps, ReactNode, RefObject } from "react";
 import { useEffect, useRef, useState } from "react";
 
+import { ContentsList } from "./contents.tsx";
 import { iconButton, Modal, quiet, SenderName } from "./controls.tsx";
 import {
   DeleteButton,
@@ -53,6 +55,7 @@ const DrawerVersions = ({ item, version }: Entry): ReactNode => {
   const ago = useTimeAgo();
   const [showsAll, setShowsAll] = useState(false);
   const versions = newestFirst(item);
+  const shown = shownVersions(item, version);
 
   const close = () => {
     setShowsAll(false);
@@ -60,20 +63,22 @@ const DrawerVersions = ({ item, version }: Entry): ReactNode => {
 
   return (
     <>
-      <div className="mt-2 flex items-center justify-between">
+      <div className="mt-2 flex h-11 items-center justify-between">
         <h3 className="font-semibold">Versions</h3>
-        <button
-          className="text-amber h-11 font-semibold"
-          onClick={() => {
-            setShowsAll(true);
-          }}
-          type="button"
-        >
-          See all {versions.length}
-        </button>
+        {versions.length > shown.length && (
+          <button
+            className="text-amber h-11 font-semibold"
+            onClick={() => {
+              setShowsAll(true);
+            }}
+            type="button"
+          >
+            See all {versions.length}
+          </button>
+        )}
       </div>
       <div className="scroll-hidden -mx-4 flex touch-pan-x gap-2 overflow-x-auto px-4 pb-0.5">
-        {versions.map((each) => (
+        {shown.map((each) => (
           <button
             aria-pressed={each.number === version.number}
             className="bg-raise grid w-28 shrink-0 rounded-lg px-3 py-2.5 text-left aria-pressed:bg-[#43474e]"
@@ -136,6 +141,14 @@ const DrawerVersions = ({ item, version }: Entry): ReactNode => {
 const BigPreview = ({ entry }: { readonly entry: Entry }): ReactNode => {
   const { item, version } = entry;
   const preview = previewOf(item, version);
+
+  if (version.folder) {
+    return (
+      <div className="mb-4">
+        <ContentsList item={item} key={version.number} version={version} />
+      </div>
+    );
+  }
 
   if (preview === "audio" || preview === "video") {
     return (
@@ -388,7 +401,7 @@ const usePull = (
         if (
           !(target instanceof Element) ||
           button !== 0 ||
-          target.closest("audio, video, dialog") !== null ||
+          target.closest("audio, video, dialog, [data-scrolls]") !== null ||
           (inList && (list?.scrollTop ?? 0) > 0)
         ) {
           return;

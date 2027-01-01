@@ -47,6 +47,7 @@
             pkgs.tesseract
             pkgs.vips
             pkgs.ffmpeg-headless
+            pkgs.libarchive
             pkgs.zstd
           ];
           shellHook = ''
