@@ -31,7 +31,7 @@ stdenvNoCC.mkDerivation (finalAttrs: {
     cp -R --no-preserve=mode ${dependencies}/. .
     substituteInPlace apps/cli/package.json \
       --replace-fail '"version": "${finalAttrs.version}"' '"version": "${finalAttrs.version} (${build})"'
-    bun build apps/cli/src/main.ts --compile --outfile carry
+    bun build apps/cli/src/main.ts --compile --bytecode --format=esm --minify --outfile carry
     runHook postBuild
   '';
 

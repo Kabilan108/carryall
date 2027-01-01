@@ -9,17 +9,35 @@ import { Settings } from "./settings.ts";
 
 const readBytes = 4 * 1024 * 1024;
 
-const hashFile = Effect.fnUntraced(function* hashFile(file: FileSystem.File) {
-  const hasher = new Bun.CryptoHasher("sha256");
+export interface HashedStart {
+  readonly hasher: Bun.CryptoHasher;
+  length: number;
+}
+
+export const nothingHashed = (): HashedStart => ({
+  hasher: new Bun.CryptoHasher("sha256"),
+  length: 0,
+});
+
+export const addToHash = (start: HashedStart, bytes: Uint8Array): void => {
+  start.hasher.update(bytes);
+  start.length += bytes.length;
+};
+
+const hashRest = Effect.fnUntraced(function* hashRest(
+  file: FileSystem.File,
+  start: HashedStart
+) {
+  yield* file.seek(BigInt(start.length), "start");
   const buffer = new Uint8Array(readBytes);
   let count = yield* file.read(buffer);
 
   while (count > 0) {
-    hasher.update(buffer.subarray(0, count));
+    addToHash(start, buffer.subarray(0, count));
     count = yield* file.read(buffer);
   }
 
-  return Sha256.make(hasher.digest("hex"));
+  return Sha256.make(start.hasher.copy().digest("hex"));
 });
 
 const make = Effect.gen(function* make() {
@@ -47,15 +65,25 @@ const make = Effect.gen(function* make() {
     Effect.map(({ bavail, bsize }) => bavail * bsize)
   );
 
-  const seal = Effect.fn("Blobs.seal")(
-    function* seal(id: UploadId) {
-      const file = yield* fs.open(uploadPath(id), { flag: "r+" });
+  const removeUpload = Effect.fn("Blobs.removeUpload")((id: UploadId) =>
+    fs.remove(uploadPath(id), { force: true }).pipe(Effect.orDie)
+  );
 
-      const [sha256] = yield* Effect.all([hashFile(file), file.sync], {
-        concurrency: 2,
-      });
+  const sync = Effect.fn("Blobs.sync")(function* sync(id: UploadId) {
+    const file = yield* fs.open(uploadPath(id), { flag: "r+" });
 
-      return sha256;
+    yield* file.sync.pipe(
+      Effect.tapError(() => removeUpload(id)),
+      Effect.orDie,
+      Effect.uninterruptible
+    );
+  }, Effect.scoped);
+
+  const hash = Effect.fn("Blobs.hash")(
+    function* hash(id: UploadId, start: HashedStart) {
+      const file = yield* fs.open(uploadPath(id));
+
+      return yield* hashRest(file, start);
     },
     Effect.scoped,
     Effect.orDie
@@ -67,20 +95,17 @@ const make = Effect.gen(function* make() {
   ) {
     const target = blobPath(sha256);
 
-    if (yield* fs.exists(target)) {
-      return;
+    const folder = path.dirname(target);
+
+    if (!(yield* fs.exists(target))) {
+      yield* fs.makeDirectory(folder, { recursive: true });
+      yield* fs.link(uploadPath(id), target);
     }
 
-    const folder = path.dirname(target);
-    yield* fs.makeDirectory(folder, { recursive: true });
-    yield* fs.link(uploadPath(id), target);
-    yield* syncFolder(folder);
-    yield* syncFolder(blobs);
+    yield* Effect.all([syncFolder(folder), syncFolder(blobs)], {
+      concurrency: 2,
+    });
   }, Effect.orDie);
-
-  const removeUpload = Effect.fn("Blobs.removeUpload")((id: UploadId) =>
-    fs.remove(uploadPath(id), { force: true }).pipe(Effect.orDie)
-  );
 
   const remove = Effect.fn("Blobs.remove")(function* remove(sha256: string) {
     yield* fs.remove(blobPath(sha256), { force: true });
@@ -104,11 +129,12 @@ const make = Effect.gen(function* make() {
   return {
     blobPath,
     freeBytes,
+    hash,
     place,
     remove,
     removeUpload,
-    seal,
     stored,
+    sync,
     uploadPath,
     uploads,
   };

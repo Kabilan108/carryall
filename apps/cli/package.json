@@ -8,7 +8,7 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "build": "bun build src/main.ts --compile --outfile dist/carry"
+    "build": "bun build src/main.ts --compile --bytecode --format=esm --minify --outfile dist/carry"
   },
   "dependencies": {
     "@carryall/client": "workspace:*",

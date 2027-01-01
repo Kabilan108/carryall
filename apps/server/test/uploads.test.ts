@@ -220,6 +220,27 @@ describe("uploads", () => {
     }).pipe(Effect.provide(TestPlatform))
   );
 
+  it.effect("hash only the bytes they kept after refusing too many", () =>
+    Effect.gen(function* test() {
+      const server = yield* startServer(yield* temporaryFolder);
+      const { id } = yield* createUpload(server, { contents: "12345" });
+
+      const status = yield* Effect.promise(() =>
+        Bun.$`(printf abc; sleep 0.2; printf def) | curl -s -o /dev/null -w "%{http_code}" -X PATCH -H "x-carryall: 1" -T - ${server.url}/api/uploads/${id}/content?offset=0`.text()
+      );
+
+      assert.strictEqual(status, "403");
+      yield* sendContent(server, id, 0, bytes("12345"));
+
+      const { version } = yield* server.api.uploads.finish({
+        params: { id },
+        payload: { sha256: null },
+      });
+
+      assert.strictEqual(version.sha256, sha256("12345"));
+    }).pipe(Effect.provide(TestPlatform))
+  );
+
   it.effect("leave nothing behind when the hash is wrong", () =>
     Effect.gen(function* test() {
       const folder = yield* temporaryFolder;

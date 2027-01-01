@@ -44,16 +44,30 @@ const addedBy = Config.all([
   )
 );
 
+const counted = (contents: Blob, onProgress: (sent: number) => void) => {
+  let sent = 0;
+
+  return contents.stream().pipeThrough(
+    new TransformStream<Uint8Array, Uint8Array>({
+      transform: (bytes, controller) => {
+        sent += bytes.length;
+        onProgress(sent);
+        controller.enqueue(bytes);
+      },
+    })
+  );
+};
+
 const sender = Effect.fnUntraced(function* sender(path: string) {
   const base = yield* serverUrl;
   const client = HttpClient.filterStatusOk(yield* HttpClient.HttpClient);
   const file = Bun.file(path);
 
-  const send: SendRange = ({ end, path: contentPath, start }) =>
+  const send: SendRange = ({ end, onProgress, path: contentPath, start }) =>
     HttpClientRequest.patch(`${base}${contentPath}`).pipe(
       HttpClientRequest.setHeader(writeHeader, "1"),
       HttpClientRequest.setBody(
-        HttpBody.raw(file.slice(start, end), {
+        HttpBody.raw(counted(file.slice(start, end), onProgress), {
           contentType: "application/octet-stream",
         })
       ),
@@ -216,6 +230,7 @@ const putFile = Effect.fn("putFile")(function* putFile(options: PutOptions) {
 
   const send = (resume: UploadId | null) =>
     upload({
+      chunkBytes: size,
       onProgress: (sent) => {
         showProgress(sent, size);
       },
