@@ -96,7 +96,7 @@ export const createApp = (platform: Platform) => {
         shown.map(({ item }) => item),
         hits
       ),
-      rail: railDays(place, groups, wanted.kept, now),
+      rail: railDays(place, groups, now),
       tabs: machineTabs(inPlace, wanted.from),
       total: shown.length,
       words,

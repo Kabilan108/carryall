@@ -427,27 +427,20 @@ describe("listing", () => {
     );
   });
 
-  it("puts all fourteen days on the rail, and only used days for kept files", () => {
-    const recent = railDays(
+  it("puts only days with files on the rail", () => {
+    const days = railDays(
       london,
-      groupByDay(london, newest([koma, photo, released]), now),
-      false,
+      groupByDay(london, newest([koma, photo, kept]), now),
       now
     );
 
-    const onlyKept = railDays(
-      london,
-      groupByDay(london, newest([kept]), now),
-      true,
-      now
-    );
-
-    assert.strictEqual(recent.length, 15);
-    assert.strictEqual(recent[1]?.label, "Yesterday, 1 file");
-    assert.strictEqual(recent[2]?.count, 0);
     assert.deepStrictEqual(
-      onlyKept.map(({ shortName }) => shortName),
-      ["9 Nov"]
+      days.map(({ label, shortName }) => [shortName, label]),
+      [
+        ["Today", "Today, 1 file"],
+        ["Yesterday", "Yesterday, 1 file"],
+        ["9 Nov", "9 November, 1 file"],
+      ]
     );
   });
 

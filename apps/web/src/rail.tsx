@@ -88,11 +88,10 @@ export const Rail = ({
   const current = useDayInView(scroller, rail);
   const strip = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
-  const used = rail.filter(({ count }) => count > 0);
 
-  const reachable = used.some(({ day }) => day === current)
+  const reachable = rail.some(({ day }) => day === current)
     ? current
-    : (used[0]?.day ?? null);
+    : (rail[0]?.day ?? null);
 
   const jump = (day: number, behavior: "auto" | "instant") => {
     const section = daySections(scroller.current).find(
@@ -102,7 +101,7 @@ export const Rail = ({
     if (section) {
       scroller.current?.scrollTo({
         behavior,
-        top: day === used[0]?.day ? 0 : section.offsetTop,
+        top: day === rail[0]?.day ? 0 : section.offsetTop,
       });
     }
   };
@@ -125,7 +124,7 @@ export const Rail = ({
 
       if (away < distance) {
         distance = away;
-        best = used[index] ?? null;
+        best = rail[index] ?? null;
       }
     }
 
@@ -198,7 +197,7 @@ export const Rail = ({
 
     if (target !== undefined) {
       event.preventDefault();
-      const day = used[target];
+      const day = rail[target];
       all[target]?.focus();
 
       if (day) {
@@ -244,41 +243,32 @@ export const Rail = ({
         ref={strip}
         role="presentation"
       >
-        {rail.map(({ count, day, label, name, shortName }) =>
-          count === 0 ? (
-            <span
-              className="text-faint flex max-h-10 min-h-6 flex-1 basis-10 items-center px-3 max-[1280px]:px-2"
-              key={day}
-            >
-              {shortName}
+        {rail.map(({ count, day, label, name, shortName }) => (
+          <button
+            aria-current={day === current ? "date" : undefined}
+            aria-label={label}
+            className="group hover:bg-raise aria-[current]:bg-raise flex max-h-10 min-h-6 flex-1 basis-10 items-center justify-between rounded-[7px] pr-2.5 pl-3 text-left focus-visible:-outline-offset-2 aria-[current]:font-semibold max-[1280px]:px-2"
+            key={day}
+            onClick={({ detail }) => {
+              if (detail === 0) {
+                jump(day, "auto");
+              }
+            }}
+            tabIndex={day === reachable ? 0 : -1}
+            title={name}
+            type="button"
+          >
+            {shortName}
+            <span aria-hidden className="flex gap-[3px]">
+              {Array.from({ length: Math.min(count, dots) }, (_, dot) => (
+                <span
+                  className="group-aria-[current]:bg-amber size-[5px] rounded-full bg-[#767b82]"
+                  key={dot}
+                />
+              ))}
             </span>
-          ) : (
-            <button
-              aria-current={day === current ? "date" : undefined}
-              aria-label={label}
-              className="group hover:bg-raise aria-[current]:bg-raise flex max-h-10 min-h-6 flex-1 basis-10 items-center justify-between rounded-[7px] pr-2.5 pl-3 text-left focus-visible:-outline-offset-2 aria-[current]:font-semibold max-[1280px]:px-2"
-              key={day}
-              onClick={({ detail }) => {
-                if (detail === 0) {
-                  jump(day, "auto");
-                }
-              }}
-              tabIndex={day === reachable ? 0 : -1}
-              title={name}
-              type="button"
-            >
-              {shortName}
-              <span aria-hidden className="flex gap-[3px]">
-                {Array.from({ length: Math.min(count, dots) }, (_, dot) => (
-                  <span
-                    className="group-aria-[current]:bg-amber size-[5px] rounded-full bg-[#767b82]"
-                    key={dot}
-                  />
-                ))}
-              </span>
-            </button>
-          )
-        )}
+          </button>
+        ))}
       </div>
       <p className="text-dim text-note px-3 pt-4 max-[1280px]:px-2">
         {kept
