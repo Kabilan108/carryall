@@ -19,11 +19,11 @@ import { origin } from "./transfers.ts";
 const app = mobileApp(origin);
 
 const Home = () => {
-  const { onAction, overlay } = useDownloads(app);
+  const { onAction, overlay, update } = useDownloads(app);
 
   return (
     <>
-      <Gallery app={app} onAdd={pickFiles} />
+      <Gallery app={app} onAdd={pickFiles} update={update} />
       <ShareInbox app={app} />
       <Drawer
         app={app}
