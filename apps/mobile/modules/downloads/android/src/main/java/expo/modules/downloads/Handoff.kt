@@ -36,7 +36,7 @@ internal fun DownloadRequest.outgoing(context: Context, file: File): Intent {
   } else {
     Intent(Intent.ACTION_VIEW).setDataAndType(uri, mediaType)
   }
-  return intent.grantRead(fileName, uri)
+  return intent.grantRead(localName, uri)
 }
 
 internal fun Context.outgoingUri(file: File): Uri =
@@ -68,7 +68,7 @@ internal suspend fun DownloadRequest.pickDocument(
       Intent(Intent.ACTION_CREATE_DOCUMENT)
         .addCategory(Intent.CATEGORY_OPENABLE)
         .setType(mediaType)
-        .putExtra(Intent.EXTRA_TITLE, fileName)
+        .putExtra(Intent.EXTRA_TITLE, localName)
     )
     val picked = result.await() ?: return null
     if (picked.resultCode == Activity.RESULT_CANCELED) return null

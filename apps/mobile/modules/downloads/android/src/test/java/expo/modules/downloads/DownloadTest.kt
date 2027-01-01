@@ -6,6 +6,7 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.net.URLEncoder
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
@@ -24,6 +25,24 @@ class DownloadTest {
     1, "open", "https://carryall.example", "/f/ba7816bf8f01cfea/a%20%23%2B.txt",
     "a #+.txt", "text/plain",
     "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", 3.0
+  )
+
+  private val unusual = mapOf(
+    "..\\..\\x.txt" to ".._.._x.txt",
+    "\\" to "_",
+    "photo\u202Egpj.exe" to "photo_gpj.exe",
+    "\u2066a\u2069\u200F.txt" to "_a__.txt",
+    " " to "download",
+    "\u00A0\u3000" to "download",
+    "%2e%2e" to "%2e%2e",
+    "a b + \u4F60\u597D \uD83D\uDC69\u200D\uD83D\uDCBB.txt" to
+      "a b + \u4F60\u597D \uD83D\uDC69\u200D\uD83D\uDCBB.txt",
+    "\\".repeat(255) to "_".repeat(255),
+  )
+
+  private fun named(name: String) = base.copy(
+    path = "/f/ba7816bf8f01cfea/" + URLEncoder.encode(name, "UTF-8").replace("+", "%20"),
+    fileName = name,
   )
 
   private fun serve(
@@ -71,7 +90,14 @@ class DownloadTest {
       base.copy(fileName = "different.txt"),
       base.copy(path = "$prefix/%2e%2e", fileName = ".."),
       base.copy(path = "$prefix/x%2Fy", fileName = "x/y"),
-      base.copy(path = "$prefix/x%5Cy", fileName = "x\\y"),
+      base.copy(path = "$prefix/x\\y", fileName = "x\\y"),
+      base.copy(path = "$prefix/x_y", fileName = "x\\y"),
+      base.copy(path = "$prefix/", fileName = ""),
+      named("."),
+      named("../x"),
+      named("x\ny"),
+      named("x\u0085y"),
+      named("\\".repeat(256)),
       base.copy(path = "$prefix/x%00y", fileName = "x\u0000y"),
       base.copy(mediaType = "text/plain\nbad"),
       base.copy(sha256 = base.sha256.dropLast(1)),
@@ -87,6 +113,34 @@ class DownloadTest {
     assertTrue(base.copy(mediaType = "application/vnd.android.package-archive").isPackage)
   }
 
+  @Test fun requestsTheExactNameAndHandsOverASafeOne() {
+    for ((name, safe) in unusual) {
+      val request = named(name)
+      assertEquals(request.origin + request.path, request.url().toString())
+      for (mode in listOf("open", "share")) {
+        assertFalse(serve("200 OK\r\nContent-Length: 3\r\n\r\nabc", request.copy(mode = mode)) { file ->
+          assertEquals(safe, file.name)
+          assertEquals(File(folder.root, "carryall-outgoing"), file.canonicalFile.parentFile.parentFile)
+          assertEquals("abc", file.readText())
+          false
+        })
+      }
+      assertTrue(serve("200 OK\r\nContent-Length: 3\r\n\r\nabc", request.copy(mode = "save")) { true })
+    }
+  }
+
+  @Test fun recognisesPackagesWhateverElseTheNameHolds() {
+    for (name in listOf("a\\b.apk", "\u202Eapp.APK", "app\u2069.apk", "app.apk ", "app.apk\u00A0")) {
+      assertTrue(name, named(name).isPackage)
+    }
+    assertTrue(named(" ").copy(mediaType = "application/vnd.android.package-archive").isPackage)
+    for (name in unusual.keys + listOf("app.apk\\", "app.apk\u202E", "app\u202Ekpa.txt")) {
+      val request = named(name)
+      assertFalse(name, request.isPackage)
+      assertFalse(name, request.copy(fileName = request.localName).isPackage)
+    }
+  }
+
   @Test fun acceptsAVersionCodeOnlyForPackageUpdates() {
     val path = base.path.substringBeforeLast('/') + "/carryall-12.apk"
     val update = base.copy(mode = "update", path = path, fileName = "carryall-12.apk", versionCode = 12.0)
@@ -95,7 +149,10 @@ class DownloadTest {
     val codes = listOf(null, 0.0, -1.0, 1.5, Int.MAX_VALUE + 1.0, Double.NaN, Double.POSITIVE_INFINITY)
     val bad = codes.map { update.copy(versionCode = it) } +
       listOf("save", "open", "share").map { update.copy(mode = it) } +
-      base.copy(mode = "update", versionCode = 12.0)
+      base.copy(mode = "update", versionCode = 12.0) +
+      listOf("carryall\\12.apk", "\u202Ecarryall-12.apk", " ").map {
+        named(it).copy(mode = "update", versionCode = 12.0, mediaType = "application/vnd.android.package-archive")
+      }
     for (request in bad) {
       assertThrows(IllegalArgumentException::class.java) { Download(request) }
     }

@@ -62,6 +62,30 @@ it.effect(
     }).pipe(Effect.provide(TestPlatform))
 );
 
+it.effect("requests unusual file names exactly as the server keeps them", () =>
+  Effect.gen(function* test() {
+    const server = yield* startServer(yield* temporaryFolder);
+
+    for (const fileName of ["..\\a\\b.txt", "photo\u202Egpj.txt", "  "]) {
+      const item = yield* put(server, { contents: fileName, fileName });
+      const [version] = item.versions;
+      const entry = entryOf(item, version);
+      const selected = downloadRequest(server.url, 1, "share", entry);
+
+      assert.strictEqual(selected.fileName, fileName);
+      assert.strictEqual(selected.sha256, sha256(fileName));
+      assert.strictEqual(
+        selected.path,
+        `/f/${sha256(fileName).slice(0, 16)}/${encodeURIComponent(fileName)}`
+      );
+      assert.strictEqual(
+        (yield* request(server, "GET", selected.path)).body,
+        fileName
+      );
+    }
+  }).pipe(Effect.provide(TestPlatform))
+);
+
 it("accepts only known progress stages and native results", () => {
   const event = { id: 1, bytes: 0, stage: "download" };
   assert.isTrue(Schema.is(Progress)(event));

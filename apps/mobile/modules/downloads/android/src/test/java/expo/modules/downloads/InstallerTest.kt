@@ -45,6 +45,7 @@ class InstallerTest {
       "carryall.apk", "carryall-.apk", "carryall-0.apk", "carryall-012.apk", "carryall-+12.apk",
       "carryall-12.0.apk", "carryall-12.APK", "Carryall-12.apk", "carryall-12.apk ", "my-carryall-12.apk",
       "carryall-12 (1).apk", "carryall-\u0661\u0662.apk", "carryall-4294967308.apk", "carryall-11.apk",
+      "\\carryall-12.apk", "\u202Ecarryall-12.apk", "carryall-12\u2069.apk", "carryall-12.apk\u202E", " ",
     )) {
       assertFalse(name, open.copy(fileName = name).mayInstall(newer, installed))
     }

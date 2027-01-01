@@ -40,7 +40,7 @@ internal fun DownloadRequest.installer(
   val candidate = context.packageManager.getPackageArchiveInfo(file.path, SIGNERS)?.toAppPackage()
   if (candidate == null || !mayInstall(candidate, installed)) throw InvalidPackage()
   val uri = context.outgoingUri(file)
-  return Intent(Intent.ACTION_VIEW).setDataAndType(uri, APK_TYPE).grantRead(fileName, uri)
+  return Intent(Intent.ACTION_VIEW).setDataAndType(uri, APK_TYPE).grantRead(localName, uri)
 }
 
 internal fun Context.installedPackage(): AppPackage =

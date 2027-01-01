@@ -3,6 +3,7 @@ package expo.modules.downloads
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
+import android.provider.OpenableColumns
 import android.provider.Settings
 import androidx.activity.result.ActivityResultRegistry
 import androidx.activity.result.contract.ActivityResultContract
@@ -63,8 +64,36 @@ class HandoffTest {
     assertThrows(IllegalArgumentException::class.java) {
       request.outgoing(context, File(context.cacheDir, "carryall-incoming/secret.part"))
     }
-    assertThrows(IllegalArgumentException::class.java) {
-      request.copy(fileName = "app.apk").outgoing(context, file)
+    for (name in listOf("app.apk", "a\\b.apk", "\u202Eapp.apk", "app.apk ")) {
+      assertThrows(IllegalArgumentException::class.java) {
+        request.copy(fileName = name).outgoing(context, file)
+      }
+    }
+  }
+
+  @Test fun sharesUnusualNamesAsSafeReadableOnes() {
+    for ((name, safe) in mapOf(
+      "..\\x.txt" to ".._x.txt",
+      "photo\u202Egpj.txt" to "photo_gpj.txt",
+      "  " to "download",
+      "%2e%2e #?.txt" to "%2e%2e #?.txt",
+    )) {
+      val unusual = request.copy(fileName = name)
+      val file = folder.newFile(unusual.localName).apply { writeText("abc") }
+      for (intent in listOf(
+        unusual.outgoing(context, file),
+        unusual.copy(mode = "share").outgoing(context, file),
+      )) {
+        val uri = requireNotNull(intent.clipData?.getItemAt(0)?.uri)
+        assertEquals(safe, uri.lastPathSegment)
+        assertEquals(safe, intent.clipData?.description?.label)
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null).use {
+          requireNotNull(it)
+          assertTrue(it.moveToFirst())
+          assertEquals(safe, it.getString(0))
+        }
+        assertEquals("abc", context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() })
+      }
     }
   }
 
@@ -88,6 +117,10 @@ class HandoffTest {
       assertEquals(intent.data, intent.clipData?.getItemAt(0)?.uri)
       assertEquals(1, intent.clipData?.itemCount)
     }
+    val unusual = open.copy(fileName = "a\\\u202Eb.apk")
+    val install = unusual.installer(context, apk, own.copy(name = "org.example.app"))
+    assertEquals("a__b.apk", install.clipData?.description?.label)
+    assertThrows(InvalidPackage::class.java) { unusual.installer(context, apk, older) }
 
     for (installed in listOf(
       own,
@@ -176,6 +209,15 @@ class HandoffTest {
           assertEquals(archive.fileName, picker.intent.getStringExtra(Intent.EXTRA_TITLE))
           picker.dispatchResult(picker.code, Activity.RESULT_CANCELED, null)
           assertNull(cancelled.await())
+
+          for ((name, safe) in mapOf("a\\b\u202E.txt" to "a_b_.txt", "  " to "download")) {
+            val unusual = async(start = CoroutineStart.UNDISPATCHED) {
+              request.copy(fileName = name).pickDocument(picker, host.lifecycle)
+            }
+            assertEquals(safe, picker.intent.getStringExtra(Intent.EXTRA_TITLE))
+            picker.dispatchResult(picker.code, Activity.RESULT_CANCELED, null)
+            assertNull(unusual.await())
+          }
 
           val invalid = async(start = CoroutineStart.UNDISPATCHED) {
             runCatching { archive.pickDocument(picker, host.lifecycle) }

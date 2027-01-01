@@ -30,16 +30,16 @@ data class DownloadRequest(
   fun url(): HttpUrl {
     require(mode in setOf("save", "open", "share", "update"))
     if (mode == "update") {
-      require(isPackage && versionCode != null)
+      require(isPackage && fileName == localName && versionCode != null)
       require(versionCode in 1.0..Int.MAX_VALUE.toDouble() && versionCode.toInt().toDouble() == versionCode)
     } else {
       require(versionCode == null)
     }
     require(size in 0.0..9007199254740991.0 && size.toLong().toDouble() == size)
     require(sha256.matches(Regex("[0-9a-f]{64}")))
-    require(fileName.isNotBlank() && fileName != "." && fileName != "..")
+    require(fileName.isNotEmpty() && fileName != "." && fileName != "..")
     require(fileName.toByteArray().size <= 255)
-    require(!fileName.contains(Regex("""[/\\\p{Cc}\p{Cs}\u202a-\u202e\u2066-\u2069]""")))
+    require(!fileName.contains(Regex("""[/\p{Cc}\p{Cs}]""")))
     require(mediaType.matches(Regex("""[\w.+-]+/[\w.+-]+""")))
     require(origin.matches(Regex("""https?://[a-zA-Z0-9.-]+(:\d+)?""")))
     require(path.matches(Regex("""/f/[0-9a-f]{16,64}/(?:[a-zA-Z0-9!~*'()._-]|%[0-9a-fA-F]{2}){1,255}+""")))
@@ -52,6 +52,11 @@ data class DownloadRequest(
   val isPackage: Boolean
     get() = fileName.trimEnd().endsWith(".apk", ignoreCase = true) ||
       mediaType.equals("application/vnd.android.package-archive", ignoreCase = true)
+
+  val localName: String
+    get() = fileName
+      .replace(Regex("""[/\\\p{Cc}\p{Cs}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]"""), "_")
+      .ifBlank { "download" }
 }
 
 internal class Mismatch : IOException()
