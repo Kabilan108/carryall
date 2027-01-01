@@ -1,6 +1,6 @@
 # Phone app notes
 
-The plan for Android. [Server behavior](behavior.md) covers the upload protocol, versions, search and expiry. [Android development](android-dev.md) explains how to start a checkout and connect an emulator.
+[Android release builds](android-release.md) covers signed APKs and updates. [Server behavior](behavior.md) covers the upload protocol, versions, search and expiry. [Android development](android-dev.md) explains how to start a checkout and connect an emulator.
 
 ## Sharing into Carryall
 
