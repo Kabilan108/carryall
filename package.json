@@ -19,6 +19,7 @@
   "type": "module",
   "scripts": {
     "dev": "bun apps/server/dev/main.ts",
+    "dev:android": "nix develop .#android -c bun apps/mobile/scripts/dev.ts",
     "check": "bun run typecheck && bun run lint && bun run test",
     "typecheck": "bun run --filter '*' typecheck",
     "lint": "oxlint && oxfmt --check .",

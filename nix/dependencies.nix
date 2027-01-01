@@ -25,7 +25,7 @@ stdenvNoCC.mkDerivation {
   buildPhase = ''
     runHook preBuild
     export HOME=$TMPDIR
-    bun install --frozen-lockfile --ignore-scripts --no-progress
+    bun install --frozen-lockfile --ignore-scripts --no-progress --filter "!@carryall/mobile"
     runHook postBuild
   '';
 
@@ -37,5 +37,5 @@ stdenvNoCC.mkDerivation {
   '';
 
   outputHashMode = "recursive";
-  outputHash = "sha256-ARN+4vZqIaG8Epm63T4G0O5DpdLOIxyFMbterbv8gew=";
+  outputHash = "sha256-CmTi5R3kAHz5KdJM+JeB74wVPLDeYc57ToDruDdTSjM=";
 }
