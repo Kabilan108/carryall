@@ -84,7 +84,10 @@ export const Scrubber = ({
         <Text
           numberOfLines={1}
           pointerEvents="none"
-          style={[styles.label, { backgroundColor: c.ink, color: c.page }]}
+          style={[
+            styles.label,
+            { backgroundColor: c.accent, color: c.onAccent },
+          ]}
         >
           {day.name}
         </Text>
@@ -124,10 +127,10 @@ export const Scrubber = ({
         <View
           style={[
             styles.grip,
-            { backgroundColor: held ? c.ink : c.raise, borderColor: c.line },
+            { backgroundColor: held ? c.accent : c.raise, borderColor: c.line },
           ]}
         >
-          <ChevronsUpDown color={held ? c.page : c.ink} size={18} />
+          <ChevronsUpDown color={held ? c.onAccent : c.ink} size={18} />
         </View>
       </View>
     </View>
