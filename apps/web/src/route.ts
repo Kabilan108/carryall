@@ -125,14 +125,6 @@ export const viewEntry = (entry: Entry): void => {
   });
 };
 
-export const leaveClosedItem = (open: ItemId | null): void => {
-  const { id, screen } = snapshot();
-
-  if (open === null && id !== null && screen !== "view") {
-    go({ screen: listScreen(screen) }, "replace");
-  }
-};
-
 export const forgetSearchScreens = (): void => {
   const { id, screen } = read();
 
@@ -146,5 +138,13 @@ export const goBack = (): void => {
     go(home, "replace");
   } else {
     window.history.back();
+  }
+};
+
+export const leaveClosedItem = (open: ItemId | null): void => {
+  const { id, screen } = snapshot();
+
+  if (open === null && id !== null && screen !== "view") {
+    goBack();
   }
 };

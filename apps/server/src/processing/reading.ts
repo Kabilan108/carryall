@@ -174,14 +174,19 @@ const terminalControls = new RegExp(
 const isBinary = (text: string): boolean =>
   /(?![\t\n\v\f\r])\p{Cc}/u.test(text);
 
-const readText = ({ path }: Blob) =>
+export const readableText = (path: string): Effect.Effect<string> =>
   Effect.promise(() => Bun.file(path).bytes()).pipe(
-    Effect.map((bytes) => {
-      const text = Option.getOrElse(decode(bytes), () =>
+    Effect.map((bytes) =>
+      Option.getOrElse(decode(bytes), () =>
         new TextDecoder("windows-1252").decode(bytes)
-      ).replaceAll(terminalControls, "");
+      ).replaceAll(terminalControls, "")
+    )
+  );
 
-      return isBinary(text)
+const readText = ({ path }: Blob) =>
+  readableText(path).pipe(
+    Effect.map((text) =>
+      isBinary(text)
         ? []
         : [
             {
@@ -190,8 +195,8 @@ const readText = ({ path }: Blob) =>
               source: "text" as const,
               text: text.normalize("NFKD"),
             },
-          ];
-    })
+          ]
+    )
   );
 
 export const passagesIn = (blob: Blob) =>

@@ -208,6 +208,13 @@ export const createApp = (platform: Platform) => {
     }
   );
 
+  const endSearch = Atom.writable(
+    () => null,
+    (context, _: null) => {
+      context.set(search.query, "");
+    }
+  );
+
   const chosenFilters = Atom.writable(
     (get) => get(filters),
     (context, next: Filters) => {
@@ -311,6 +318,7 @@ export const createApp = (platform: Platform) => {
     deleting,
     device,
     deviceKinds,
+    endSearch,
     filters: chosenFilters,
     firstLines,
     foundText,

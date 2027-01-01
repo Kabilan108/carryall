@@ -130,11 +130,32 @@ const Screens = (): ReactNode => {
   const [query, setQuery] = useAtom(useApp().query);
   const searches = base.screen === "search" || base.screen === "match";
 
+  const endSearch = useAtomSet(useApp().endSearch);
+  const { places, search } = useAtomValue(useApp().contents);
+
   useLayoutEffect(() => {
-    if (!searches && query !== "") {
-      setQuery("");
+    if (searches || query === "") {
+      return;
     }
-  }, [query, searches, setQuery]);
+
+    if (base.id === null) {
+      setQuery("");
+    } else {
+      endSearch(null);
+    }
+  }, [base.id, endSearch, query, searches, setQuery]);
+
+  const matchGone =
+    base.screen === "match" &&
+    base.id === null &&
+    !search.pending &&
+    !places.some(isTarget(base.target));
+
+  useEffect(() => {
+    if (matchGone) {
+      go({ screen: query === "" ? "list" : "search" }, "replace");
+    }
+  }, [matchGone, query]);
 
   return layout === "phone" ? (
     <Phone base={base} />

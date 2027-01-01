@@ -356,12 +356,10 @@ export const Desktop = ({
   }, [route.id]);
 
   const changeQuery = (text: string) => {
-    if (text === "") {
-      go({}, "replace");
-    } else if (route.screen === "list") {
+    if (route.screen === "list") {
       go({ screen: "search" });
-    } else if (route.id !== null) {
-      go({ screen: "search" }, "replace");
+    } else if (route.id !== null || text === "") {
+      goBack();
     }
 
     clearSelection({ id: null, version: null });

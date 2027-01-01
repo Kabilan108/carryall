@@ -110,7 +110,17 @@ export const start = Effect.fnUntraced(function* start(data: string) {
 
   const folderOf = (sha256: string) => `${data}/derived/${sha256}`;
 
-  return { add, find, foundText, folderOf, processing, settled, sql, stepsOf };
+  return {
+    add,
+    blobs,
+    find,
+    foundText,
+    folderOf,
+    processing,
+    settled,
+    sql,
+    stepsOf,
+  };
 });
 
 export const sizeOf = (file: string) =>

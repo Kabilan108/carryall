@@ -4,6 +4,7 @@ import { assert, describe, it } from "@effect/vitest";
 import { Effect, Layer } from "effect";
 import { SqlClient } from "effect/sql";
 
+import { Blobs } from "../../src/blobs.ts";
 import { Search } from "../../src/processing/search.ts";
 import { TestPlatform, temporaryFolder } from "../harness.ts";
 import { pdf, screenshot, sidewaysPhoto } from "./fixtures.ts";
@@ -103,7 +104,8 @@ describe("search", { timeout: 60_000 }, () => {
 
   it.effect("never shows another file's text when an id is used again", () =>
     Effect.gen(function* test() {
-      const { add, settled, sql } = yield* start(yield* temporaryFolder);
+      const { add, blobs, settled, sql } = yield* start(yield* temporaryFolder);
+
       yield* settled(yield* add("relay original", "one.txt"));
 
       const swap = Effect.gen(function* swap() {
@@ -124,7 +126,10 @@ describe("search", { timeout: 60_000 }, () => {
       const { find } = yield* Search.pipe(
         Effect.provide(
           Search.layer.pipe(
-            Layer.provide(Layer.succeed(SqlClient.SqlClient, slowSql))
+            Layer.provide([
+              Layer.succeed(Blobs, blobs),
+              Layer.succeed(SqlClient.SqlClient, slowSql),
+            ])
           )
         )
       );
@@ -239,6 +244,9 @@ describe("search", { timeout: 60_000 }, () => {
         ],
         [`x${" ".repeat(300_000)}y`, "x y"],
         [far, "relay timeout"],
+        ["𝐀 10 m² is ½ ﬁle cafe\u0301s", "m2"],
+        ["𝐀 10 m² is ½ ﬁle cafe\u0301s", "f"],
+        ["𝐀 10 m² is ½ ﬁle cafe\u0301s", "cafe"],
       ] as const;
 
       const found = [];
@@ -260,7 +268,17 @@ describe("search", { timeout: 60_000 }, () => {
         ]
       );
 
-      const [spaces, around] = found.slice(4);
+      const [spaces, around, ...signs] = found.slice(4);
+
+      assert.deepStrictEqual(
+        signs.map(({ after, before, hit }) => [before, hit, after]),
+        [
+          ["𝐀 10 ", "m²", " is ½ ﬁle cafe\u0301s"],
+          ["𝐀 10 m² is ½ ", "ﬁ", "le cafe\u0301s"],
+          ["𝐀 10 m² is ½ ﬁle ", "cafe\u0301", "s"],
+        ]
+      );
+
       assert.isOk(spaces);
       assert.isOk(around);
       assert.strictEqual(spaces.hit.length, 1000);

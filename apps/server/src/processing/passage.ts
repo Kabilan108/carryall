@@ -20,6 +20,41 @@ const edgesPerBox = 4;
 export const withoutMarks = (text: string): string =>
   text.normalize("NFKD").replaceAll(/\p{M}+/gu, "");
 
+export interface Range {
+  readonly end: number;
+  readonly start: number;
+}
+
+const plainStretch = /[\0-\u{7F}]+|[^\0-\u{7F}]/gu;
+
+export const originalRange = (
+  original: string,
+  { end, start }: Range
+): Range => {
+  let normalized = 0;
+  let from = 0;
+
+  for (const { 0: part, index } of original.matchAll(plainStretch)) {
+    const next = normalized + part.normalize("NFKD").length;
+    const isPlain = next - normalized === part.length;
+
+    if (start >= normalized && start < next) {
+      from = index + (isPlain ? start - normalized : 0);
+    }
+
+    if (end <= next) {
+      return {
+        end: index + (isPlain ? end - normalized : part.length),
+        start: from,
+      };
+    }
+
+    normalized = next;
+  }
+
+  return { end: original.length, start: from };
+};
+
 export const passageOf = (
   source: Match["source"],
   page: number | null,

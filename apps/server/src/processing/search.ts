@@ -1,11 +1,13 @@
 import { FoundText, Match, SearchHit } from "@carryall/contracts/domain";
-import type { ItemId } from "@carryall/contracts/domain";
+import type { ItemId, Sha256 } from "@carryall/contracts/domain";
 import { NotFound } from "@carryall/contracts/errors";
 import { Array, Context, Effect, Layer } from "effect";
 import { SqlClient } from "effect/sql";
 
-import { boxAround, withoutMarks } from "./passage.ts";
+import { Blobs } from "../blobs.ts";
+import { boxAround, originalRange, withoutMarks } from "./passage.ts";
 import type { Passage } from "./passage.ts";
+import { readableText } from "./reading.ts";
 
 interface VersionName {
   readonly itemId: ItemId;
@@ -115,6 +117,7 @@ const matchPassage = (
 };
 
 const make = Effect.gen(function* make() {
+  const blobs = yield* Blobs;
   const sql = yield* SqlClient.SqlClient;
 
   const findPassages = Effect.fnUntraced(function* findPassages(
@@ -211,7 +214,9 @@ const make = Effect.gen(function* make() {
   ) {
     const words = wordsOf(query);
 
-    const [passage] = yield* sql<Pick<Passage, "text">>`SELECT text
+    const [passage] = yield* sql<
+      Pick<Passage, "text"> & { readonly sha256: Sha256 }
+    >`SELECT text, versions.sha256
       FROM passages JOIN versions ON versions.sha256 = passages.sha256
       WHERE itemId = ${id} AND number = ${number} AND source = 'text'
       LIMIT 1`.pipe(Effect.orDie);
@@ -223,16 +228,21 @@ const make = Effect.gen(function* make() {
         const found = pattern.exec(text);
 
         if (found !== null) {
-          const start = found.index;
-          const end = start + Math.min(found[0].length, longestHit);
+          const original = yield* readableText(blobs.blobPath(passage.sha256));
+
+          const { end, start } = originalRange(original, {
+            end: found.index + Math.min(found[0].length, longestHit),
+            start: found.index,
+          });
+
           const from = Math.max(0, start - shownAround);
           const to = end + shownAround;
 
           return new FoundText({
-            after: text.slice(end, to).normalize("NFC"),
-            before: text.slice(from, start).normalize("NFC"),
-            hit: text.slice(start, end).normalize("NFC"),
-            partial: from > 0 || to < text.length,
+            after: original.slice(end, to),
+            before: original.slice(from, start),
+            hit: original.slice(start, end),
+            partial: from > 0 || to < original.length,
           });
         }
       }
