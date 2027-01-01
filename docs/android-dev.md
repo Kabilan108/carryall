@@ -26,6 +26,15 @@ This builds for `arm64-v8a`. Use a development device with Carryall Dev installe
 
 ## Running two checkouts
 
+Use a different Android Virtual Device (AVD) for each checkout. On the T3 host, create a fresh Pixel 9 with the installed Android 17 system image. Pick a new name each time.
+
+```sh
+direnv exec . avdmanager create avd --name carryall-second \
+  --package 'system-images;android-37.0;google_apis;x86_64' --device pixel_9
+```
+
+For the same hardware profile as the T3 Pixel, set `hw.cpu.ncore=4`, `hw.ramSize=3072`, `hw.gpu.enabled=yes` and `hw.gpu.mode=swiftshader` in `~/.android/avd/carryall-second.avd/config.ini` before booting. Open the new Pixel in T3's Device panel and use its serial in the second checkout. The two devices have separate app storage, so a pending upload on one cannot show up in the other's queue.
+
 Each checkout uses its own `.data/server` and reserves a page port in 8400 through 8799 and a Metro port in 8800 through 9199. The launcher reuses a running `bun run dev` or starts it with sample files. Metro supplies `EXPO_PUBLIC_CARRYALL_URL` to JavaScript. Never point a development build at the installed Carryall service.
 
 Run the same command again to print the active APK path and addresses. The launcher records them in `.data/android.json` after Metro answers for this checkout. Compare the URLs and upload a file in one checkout. It should appear only on that checkout's page.
@@ -37,3 +46,19 @@ Press Ctrl+C to stop Metro and remove the reverse rules the launcher added. A se
 JavaScript and TypeScript edits use Metro's Fast Refresh. Restart the launcher after changing native code, native dependencies or app configuration. The Android Nix shell supplies the SDK and JDK. Worktrees share a debug APK under `$XDG_CACHE_HOME/carryall/android` or `~/.cache/carryall/android` when the Expo native fingerprint, build script, toolchain and CPU architecture match. Concurrent requests for the same build wait for one completed APK.
 
 A cache miss runs a clean Expo prebuild and Gradle's `:app:assembleDebug` with `APP_VARIANT=development`. Put native changes in `apps/mobile/modules` or the Expo configuration. Prebuild replaces `apps/mobile/android`. Carryall Dev uses package `dev.kabilan.carryall.dev`. Keep these APKs off the release alias.
+
+## Checking transfers
+
+Run `direnv exec . bun run check` for the workspace checks, including mobile client tests against temporary servers. Run the native tests separately. Set `ANDROID_SERIAL` to the emulator from this checkout. Passing Gradle's `--serial` as well fails on the current Android Gradle plugin.
+
+```sh
+direnv exec . nix develop .#android -c bash -e -c '
+  export ANDROID_SERIAL=emulator-5556 APP_VARIANT=development NODE_ENV=development
+  cd apps/mobile
+  if [ ! -x android/gradlew ]; then bun run prebuild; fi
+  cd android
+  ./gradlew :transfers:testDebugUnitTest :transfers:connectedDebugAndroidTest
+'
+```
+
+Confirm the Gradle log names only the selected emulator. Use a synthetic file for the end-to-end check. Share it from Files, confirm that the server has no item until you tap Upload, then compare the downloaded file with the original. Repeat with the screen locked and with Carryall swiped out of Recents. On an emulator with the lock set to None, choose Swipe in Android's screen lock settings to test locking without a PIN. After an explicit force-stop, reopen Carryall to resume.
