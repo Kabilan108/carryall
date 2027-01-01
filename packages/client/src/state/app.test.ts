@@ -145,6 +145,22 @@ const start = Effect.fnUntraced(function* start(
   return { app, names, registry, sends, server };
 });
 
+const watch = ({ app, registry }: Effect.Success<ReturnType<typeof start>>) => {
+  const changes = { contents: 0, now: 0, onScreen: 0 };
+
+  registry.subscribe(app.contents, () => {
+    changes.contents += 1;
+  });
+  registry.subscribe(app.now, () => {
+    changes.now += 1;
+  });
+  registry.subscribe(app.onScreen, () => {
+    changes.onScreen += 1;
+  });
+
+  return changes;
+};
+
 describe("item list", () => {
   it.effect("polls, and keeps the list while nothing changes", () =>
     Effect.gen(function* test() {
@@ -213,6 +229,141 @@ describe("item list", () => {
         registry.get(app.contents).groups[0]?.name,
         "Yesterday"
       );
+    })
+  );
+});
+
+describe("as the clock ticks", () => {
+  const lifetime = 14 * 86_400_000;
+
+  it.effect("leaves an unchanged list alone", () =>
+    Effect.gen(function* test() {
+      const started = yield* start([
+        fileItem("a", "a.txt"),
+        fileItem("b", "b.txt", 3),
+      ]);
+
+      const { app, registry, server } = started;
+      const changes = watch(started);
+      const contents = registry.get(app.contents);
+      const onScreen = registry.get(app.onScreen);
+
+      yield* TestClock.adjust("10 seconds");
+      assert.deepStrictEqual(changes, { contents: 0, now: 1, onScreen: 0 });
+
+      server.refusing = "This device is not allowed";
+      yield* TestClock.adjust("10 seconds");
+      assert.isNotNull(registry.get(app.listing).problem);
+      server.refusing = null;
+      yield* TestClock.adjust("10 seconds");
+
+      assert.deepStrictEqual(changes, { contents: 0, now: 3, onScreen: 0 });
+      assert.strictEqual(registry.get(app.contents), contents);
+      assert.strictEqual(registry.get(app.onScreen), onScreen);
+    })
+  );
+
+  it.effect("renames days and deletion notes at local midnight", () =>
+    Effect.gen(function* test() {
+      const started = yield* start([
+        fileItem("new", "new.txt"),
+        fileItem("old", "old.txt", 7),
+      ]);
+
+      const { app, registry } = started;
+      const changes = watch(started);
+
+      const shown = () => {
+        const { groups, rail } = registry.get(app.onScreen);
+
+        return groups.map(({ name, note }, index) => [
+          name,
+          note,
+          rail[index]?.shortName,
+        ]);
+      };
+
+      const before = [
+        ["Today", "Deletes on 7 January", "Today"],
+        ["Thursday 17 December", "Deletes in 7 days", "Thu 17"],
+      ];
+
+      assert.deepStrictEqual(shown(), before);
+      registry.set(app.active, false);
+      yield* TestClock.setTime(Date.UTC(2026, 11, 24, 23, 59, 50));
+      registry.set(app.active, true);
+      yield* TestClock.adjust("1 millis");
+      assert.strictEqual(changes.onScreen, 0);
+      assert.deepStrictEqual(shown(), before);
+
+      yield* TestClock.adjust("10 seconds");
+      assert.strictEqual(changes.onScreen, 1);
+      assert.deepStrictEqual(shown(), [
+        ["Yesterday", "Deletes on 7 January", "Yesterday"],
+        ["Thursday 17 December", "Deletes in 6 days", "Thu 17"],
+      ]);
+    })
+  );
+
+  it.effect("drops a kept file from Recent when its 14 days are over", () =>
+    Effect.gen(function* test() {
+      const addedAt = now - lifetime + 30_000;
+      const old = fileItem("old", "old.txt", 20);
+      const aging = withVersions(old, { createdAt: addedAt, number: 2 });
+      const { ...fields } = aging;
+      const kept = new Item({ ...fields, id: ItemId.make("kept"), kept: true });
+
+      const started = yield* start([fileItem("new", "new.txt"), aging, kept]);
+
+      const { app, registry } = started;
+      const changes = watch(started);
+
+      const ids = () =>
+        registry
+          .get(app.onScreen)
+          .groups.flatMap(({ entries }) => entries.map(({ item }) => item.id));
+
+      yield* TestClock.adjust("30 seconds");
+      assert.deepStrictEqual(ids(), ["new", "old", "kept"]);
+      assert.strictEqual(changes.onScreen, 0);
+
+      yield* TestClock.adjust("10 seconds");
+      assert.deepStrictEqual(ids(), ["new", "old"]);
+      assert.strictEqual(registry.get(app.onScreen).tabs[0]?.count, 2);
+      assert.strictEqual(changes.onScreen, 1);
+
+      registry.set(app.filters, { ...noFilters, kept: true });
+      assert.deepStrictEqual(ids(), ["kept"]);
+      yield* TestClock.adjust("10 seconds");
+      assert.strictEqual(changes.onScreen, 2);
+
+      registry.set(app.filters, { ...noFilters, from: "sietch" });
+      assert.deepStrictEqual(ids(), ["new", "old"]);
+    })
+  );
+
+  it.effect("shows a new version when the number of files is the same", () =>
+    Effect.gen(function* test() {
+      const koma = fileItem("koma", "koma.txt");
+      const started = yield* start([koma]);
+      const { app, registry, server } = started;
+      const changes = watch(started);
+      registry.set(app.selection, { id: koma.id, version: null });
+      yield* TestClock.adjust("10 seconds");
+
+      server.change([withVersions(koma, { number: 2, size: 20 })]);
+      yield* TestClock.adjust("2 seconds");
+
+      const [group] = registry.get(app.onScreen).groups;
+      assert.strictEqual(group?.entries[0]?.version.size, 20);
+      assert.strictEqual(registry.get(app.selected)?.version.number, 2);
+      assert.strictEqual(changes.onScreen, 1);
+
+      registry.set(app.selection, { id: koma.id, version: 1 });
+      const picked = registry.get(app.selected);
+      yield* TestClock.adjust("10 seconds");
+      assert.strictEqual(picked?.version.number, 1);
+      assert.strictEqual(registry.get(app.selected), picked);
     })
   );
 });
@@ -546,6 +697,38 @@ describe("search results", () => {
       yield* TestClock.adjust("300 millis");
       registry.set(app.query, "nothing at all");
       assert.deepStrictEqual(screen(), ["nothing at all", false, 0, 0]);
+    })
+  );
+
+  it.effect("leaves search results alone, waiting or not", () =>
+    Effect.gen(function* test() {
+      const started = yield* start([fileItem("a", "a.txt", 20)]);
+      const { app, registry, server } = started;
+
+      server.answers = () => [hitOn("a")];
+      registry.set(app.query, "time");
+      yield* TestClock.adjust("9 seconds");
+      const changes = watch(started);
+      yield* TestClock.adjust("900 millis");
+      const found = registry.get(app.onScreen);
+      assert.strictEqual(found.total, 1);
+
+      registry.set(app.query, "timeout");
+      const waiting = registry.get(app.onScreen);
+      assert.isTrue(waiting.waiting);
+      const { onScreen } = changes;
+      yield* TestClock.adjust("150 millis");
+      assert.strictEqual(changes.now, 1);
+      assert.strictEqual(changes.onScreen, onScreen);
+      assert.strictEqual(registry.get(app.onScreen), waiting);
+
+      yield* TestClock.adjust("1 second");
+      const answered = registry.get(app.onScreen);
+      assert.isFalse(answered.waiting);
+      assert.strictEqual(answered.words, "timeout");
+      yield* TestClock.adjust("10 seconds");
+      assert.strictEqual(changes.now, 2);
+      assert.strictEqual(registry.get(app.onScreen), answered);
     })
   );
 
