@@ -117,7 +117,7 @@ export const get = Effect.fn("get")(function* get(options: GetOptions) {
         showProgress(received, version.size);
       })
     ),
-    Stream.run(fs.sink(partial))
+    Stream.run(fs.sink(partial, { flag: "r+" }))
   );
 
   if (hasher.digest("hex") !== version.sha256) {

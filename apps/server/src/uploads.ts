@@ -21,16 +21,20 @@ import {
   Context,
   Duration,
   Effect,
+  Exit,
+  Fiber,
   FileSystem,
   Layer,
   Schema,
   Semaphore,
 } from "effect";
+import type { PlatformError } from "effect";
 import { SecureRandom } from "effect/crypto";
 import type { HttpApiClient } from "effect/http-api";
 import { SqlClient, SqlSchema } from "effect/sql";
 
-import { Blobs } from "./blobs.ts";
+import { addToHash, Blobs, nothingHashed } from "./blobs.ts";
+import type { HashedStart } from "./blobs.ts";
 import { Items, Target, UploadResult } from "./items.ts";
 import { Settings } from "./settings.ts";
 
@@ -42,6 +46,9 @@ type AddLink = Parameters<Api["items"]["addLink"]>[0]["payload"];
 
 interface Writer {
   readonly lock: Semaphore.Semaphore;
+  hashed: HashedStart;
+  syncing: Fiber.Fiber<void, PlatformError.PlatformError> | null;
+  damaged: boolean;
   turn: number;
   stop: Effect.Effect<void>;
 }
@@ -54,7 +61,11 @@ const abandonedAfter = Duration.hours(24);
 
 const touchEvery = Duration.hours(1);
 
+const touchAgainAfter = Duration.seconds(1);
+
 const batchBytes = 4 * 1024 * 1024;
+
+const syncEvery = 32 * 1024 * 1024;
 
 const longestFileName = 255;
 
@@ -89,6 +100,7 @@ const UploadRow = Schema.Struct({
   result: Schema.NullOr(UploadResult),
   size: Schema.Int,
   target: Schema.fromJsonString(UploadTarget),
+  touchedAt: Schema.Int,
 });
 
 const encodeTarget = Schema.encodeEffect(Schema.fromJsonString(UploadTarget));
@@ -116,6 +128,7 @@ const make = Effect.gen(function* make() {
   const random = yield* SecureRandom.SecureRandom;
   const { minFreeBytes } = yield* Settings;
   const creating = yield* Semaphore.make(1);
+  const scope = yield* Effect.scope;
   const writers = new Map<UploadId, Writer>();
 
   const openRows = SqlSchema.findAll({
@@ -143,9 +156,23 @@ const make = Effect.gen(function* make() {
       Effect.orDie
     );
 
-  const touch = Effect.fnUntraced(function* touch(id: UploadId) {
+  const createFile = (id: UploadId) =>
+    fs.writeFile(blobs.uploadPath(id), new Uint8Array()).pipe(Effect.orDie);
+
+  const touch = Effect.fnUntraced(function* touch(
+    id: UploadId,
+    touchedAt: number,
+    after: Duration.Duration
+  ) {
     const now = yield* Clock.currentTimeMillis;
+
+    if (now - touchedAt < Duration.toMillis(after)) {
+      return touchedAt;
+    }
+
     yield* sql`UPDATE uploads SET touchedAt = ${now} WHERE id = ${id}`;
+
+    return now;
   }, Effect.orDie);
 
   const discard = Effect.fnUntraced(function* discard(id: UploadId) {
@@ -161,8 +188,11 @@ const make = Effect.gen(function* make() {
         yield* find(id);
 
         const writer = writers.get(id) ?? {
+          damaged: false,
+          hashed: nothingHashed(),
           lock: Semaphore.makeUnsafe(1),
           stop: Effect.void,
+          syncing: null,
           turn: 0,
         };
 
@@ -219,9 +249,7 @@ const make = Effect.gen(function* make() {
 
     const id = UploadId.make(yield* random.uuidV4());
 
-    yield* fs
-      .writeFile(blobs.uploadPath(id), new Uint8Array())
-      .pipe(Effect.orDie);
+    yield* createFile(id);
 
     yield* sql`INSERT INTO uploads ${sql.insert({
       addedBy: payload.addedBy,
@@ -252,16 +280,55 @@ const make = Effect.gen(function* make() {
     return yield* describe(row);
   });
 
+  const settle = Effect.fnUntraced(function* settle(
+    id: UploadId,
+    writer: Writer
+  ) {
+    if (writer.syncing !== null) {
+      const synced = yield* Fiber.await(writer.syncing);
+      writer.damaged ||= Exit.hasDies(synced);
+      writer.syncing = null;
+    }
+
+    if (writer.damaged) {
+      yield* blobs.removeUpload(id);
+      writer.damaged = false;
+    }
+  });
+
+  const startSync = Effect.fnUntraced(function* startSync(
+    id: UploadId,
+    writer: Writer
+  ) {
+    const syncing = yield* blobs.sync(id).pipe(Effect.forkIn(scope));
+    writer.syncing = syncing;
+
+    return syncing;
+  }, Effect.uninterruptible);
+
+  const syncBehind = Effect.fnUntraced(function* syncBehind(
+    id: UploadId,
+    writer: Writer
+  ) {
+    const last = writer.syncing?.pollUnsafe();
+
+    if (writer.syncing === null || (last && Exit.isSuccess(last))) {
+      yield* startSync(id, writer);
+    }
+  });
+
   const receive = Effect.fnUntraced(
     function* receive(
       writer: Writer,
       turn: number,
-      id: UploadId,
+      { id, size, touchedAt: lastTouched }: typeof UploadRow.Type,
       body: ReadableStream<Uint8Array>,
-      room: number
+      offset: number
     ) {
-      yield* touch(id);
-      let touchedAt = yield* Clock.currentTimeMillis;
+      const room = size - offset;
+      let touchedAt = yield* touch(id, lastTouched, touchAgainAfter);
+      let stored = offset;
+      let synced = offset;
       const file = yield* fs.open(blobs.uploadPath(id), { flag: "a" });
       const reader = body.getReader();
       const batch = new Uint8Array(Math.min(batchBytes, room));
@@ -285,6 +352,24 @@ const make = Effect.gen(function* make() {
         yield* writer.stop;
       }
 
+      const store = Effect.fnUntraced(function* store(bytes: Uint8Array) {
+        const hash = Effect.sync(() => {
+          if (writer.hashed.length === stored) {
+            addToHash(writer.hashed, bytes);
+          }
+        });
+
+        writer.damaged = true;
+
+        yield* Effect.all([file.writeAll(bytes), hash], { concurrency: 2 });
+        stored += bytes.length;
+
+        if (stored - synced >= syncEvery) {
+          yield* syncBehind(id, writer);
+          synced = stored;
+        }
+      });
+
       const nextChunk = Effect.tryPromise(() => reader.read()).pipe(
         Effect.map(({ value }) => value ?? null),
         Effect.orElseSucceed(() => null)
@@ -301,13 +386,7 @@ const make = Effect.gen(function* make() {
           break;
         }
 
-        const now = yield* Clock.currentTimeMillis;
-
-        if (now - touchedAt >= Duration.toMillis(touchEvery)) {
-          yield* touch(id);
-          touchedAt = now;
-        }
-
+        touchedAt = yield* touch(id, touchedAt, touchEvery);
         let taken = 0;
 
         while (taken < chunk.length) {
@@ -317,7 +396,7 @@ const make = Effect.gen(function* make() {
           taken += part.length;
 
           if (filled === batch.length) {
-            yield* file.writeAll(batch);
+            yield* store(batch);
             filled = 0;
           }
         }
@@ -325,8 +404,12 @@ const make = Effect.gen(function* make() {
         chunk = yield* nextChunk;
       }
 
-      yield* file.writeAll(batch.subarray(0, filled));
+      yield* store(batch.subarray(0, filled));
       writer.stop = Effect.void;
+
+      if (outcome.ending === "oversize") {
+        yield* file.truncate(offset);
+      }
 
       return outcome.ending;
     },
@@ -341,11 +424,16 @@ const make = Effect.gen(function* make() {
   ) {
     return yield* takeOver(id)(
       Effect.fnUntraced(function* appendAlone(writer: Writer, turn: number) {
+        yield* settle(id, writer);
         const row = yield* find(id);
         const before = yield* describe(row);
 
         if (row.itemId !== null || before.offset !== offset) {
           return yield* new OffsetMismatch({ offset: before.offset });
+        }
+
+        if (writer.hashed.length > offset) {
+          writer.hashed = nothingHashed();
         }
 
         const room = row.size - offset;
@@ -362,15 +450,28 @@ const make = Effect.gen(function* make() {
           return before;
         }
 
-        const ending = yield* receive(writer, turn, id, request.body, room);
+        const ending = yield* receive(
+          writer,
+          turn,
+          row,
+          request.body,
+          offset
+        ).pipe(
+          Effect.onError(() =>
+            writer.damaged
+              ? Effect.ignoreCause(settle(id, writer))
+              : Effect.void
+          )
+        );
+
+        writer.damaged = false;
 
         if (ending !== "displaced") {
-          yield* touch(id);
+          const { touchedAt } = yield* find(id);
+          yield* touch(id, touchedAt, touchAgainAfter);
         }
 
         if (ending === "oversize") {
-          yield* fs.truncate(blobs.uploadPath(id), offset).pipe(Effect.orDie);
-
           return yield* tooLong;
         }
 
@@ -388,12 +489,14 @@ const make = Effect.gen(function* make() {
     expected: Sha256 | null
   ) {
     return yield* takeOver(id)(
-      Effect.fnUntraced(function* finishAlone() {
+      Effect.fnUntraced(function* finishAlone(writer: Writer) {
         const row = yield* find(id);
 
         if (row.result !== null) {
           return yield* items.uploaded(row.result);
         }
+
+        yield* settle(id, writer);
 
         const { offset, size } = yield* describe(row);
 
@@ -401,7 +504,14 @@ const make = Effect.gen(function* make() {
           return yield* new UploadIncomplete({ offset, size });
         }
 
-        const sha256 = yield* blobs.seal(id);
+        if (size === 0) {
+          yield* createFile(id);
+        }
+
+        const syncing = yield* startSync(id, writer);
+        const sha256 = yield* blobs.hash(id, writer.hashed);
+        yield* Effect.orDie(Fiber.join(syncing));
+        writer.syncing = null;
 
         if (expected !== null && expected !== sha256) {
           yield* discard(id);
@@ -448,6 +558,8 @@ const make = Effect.gen(function* make() {
       .writeFile(blobs.uploadPath(uploadId), contents)
       .pipe(Effect.orDie, Effect.uninterruptible);
 
+    yield* Effect.orDie(blobs.sync(uploadId));
+
     return yield* items
       .add({
         addedBy: payload.addedBy,
@@ -460,7 +572,7 @@ const make = Effect.gen(function* make() {
         kind: "link",
         linkId: linkIdFromRequest(payload.requestId),
         mediaType: "text/plain",
-        sha256: yield* blobs.seal(uploadId),
+        sha256: yield* blobs.hash(uploadId, nothingHashed()),
         size: contents.length,
         target: Target.cases.NewItem.make({}),
         uploadId,
