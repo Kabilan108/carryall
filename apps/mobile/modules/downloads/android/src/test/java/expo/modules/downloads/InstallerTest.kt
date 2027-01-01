@@ -34,6 +34,7 @@ class InstallerTest {
     for (name in listOf("dev.kabilan.carryall.preview", "org.example.app")) {
       val other = AppPackage(name, 1, setOf("bb"))
       assertFalse(update.mayInstall(other.copy(versionCode = 12, signers = setOf("aa")), installed))
+      assertFalse(open.mayInstall(other.copy(signers = emptySet()), installed))
       assertTrue(open.mayInstall(other, installed))
       assertTrue(open.copy(fileName = "app.apk").mayInstall(other, installed))
     }

@@ -18,6 +18,7 @@ private const val SIGNERS = PackageManager.GET_SIGNATURES or PackageManager.GET_
 internal data class AppPackage(val name: String, val versionCode: Long, val signers: Set<String>)
 
 internal fun DownloadRequest.mayInstall(candidate: AppPackage, installed: AppPackage): Boolean {
+  if (candidate.signers.isEmpty()) return false
   if (mode == "open" && candidate.name != installed.name) return true
   val claimed = if (mode == "update") {
     versionCode?.toLong()
@@ -27,7 +28,6 @@ internal fun DownloadRequest.mayInstall(candidate: AppPackage, installed: AppPac
   return candidate.name == installed.name &&
     candidate.versionCode == claimed &&
     candidate.versionCode > installed.versionCode &&
-    candidate.signers.isNotEmpty() &&
     candidate.signers == installed.signers
 }
 

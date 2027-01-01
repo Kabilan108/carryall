@@ -112,7 +112,13 @@ class CarryallDownloadsModule : Module() {
     }
     return withContext(Dispatchers.Main) {
       if (!download.beginHandoff()) return@withContext false
-      appContext.throwingActivity.startActivity(target)
+      try {
+        appContext.throwingActivity.startActivity(target)
+      } catch (error: ActivityNotFoundException) {
+        if (permitted) throw error
+      } catch (error: SecurityException) {
+        if (permitted) throw error
+      }
       if (!permitted) throw NeedsPermission()
       true
     }
