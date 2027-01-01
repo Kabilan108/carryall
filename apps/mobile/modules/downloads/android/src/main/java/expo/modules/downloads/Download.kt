@@ -25,9 +25,16 @@ data class DownloadRequest(
   @Field @Required val mediaType: String,
   @Field @Required val sha256: String,
   @Field @Required val size: Double,
+  @Field val versionCode: Double? = null,
 ) : Record {
   fun url(): HttpUrl {
-    require(mode in setOf("save", "open", "share"))
+    require(mode in setOf("save", "open", "share", "update"))
+    if (mode == "update") {
+      require(isPackage && versionCode != null)
+      require(versionCode in 1.0..Int.MAX_VALUE.toDouble() && versionCode.toInt().toDouble() == versionCode)
+    } else {
+      require(versionCode == null)
+    }
     require(size in 0.0..9007199254740991.0 && size.toLong().toDouble() == size)
     require(sha256.matches(Regex("[0-9a-f]{64}")))
     require(fileName.isNotBlank() && fileName != "." && fileName != "..")
@@ -50,6 +57,8 @@ data class DownloadRequest(
 internal class Mismatch : IOException()
 internal class HttpFailure(val status: Int) : IOException()
 internal class NoSpace : IOException()
+internal class InvalidPackage : IOException()
+internal class NeedsPermission : IOException()
 
 internal class Download(val request: DownloadRequest) {
   private val call = client.newCall(

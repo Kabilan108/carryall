@@ -29,6 +29,11 @@ class CarryallDownloadsModule : Module() {
 
     OnDestroy { active?.cancel() }
 
+    Function("installed") {
+      val app = context.installedPackage()
+      mapOf("packageName" to app.name, "versionCode" to app.versionCode.toDouble())
+    }
+
     AsyncFunction("download") Coroutine { request: DownloadRequest ->
       if (active != null) return@Coroutine "busy"
       val download = try {
@@ -36,7 +41,6 @@ class CarryallDownloadsModule : Module() {
       } catch (_: IllegalArgumentException) {
         return@Coroutine "invalid"
       }
-      if (request.mode == "open" && request.isPackage) return@Coroutine "package"
       active = download
       try {
         withContext(Dispatchers.IO) { runDownload(download) }
@@ -78,6 +82,10 @@ class CarryallDownloadsModule : Module() {
       return if (saving) "saveFailed" else "noApp"
     } catch (_: Mismatch) {
       return if (saving) "saveFailed" else "mismatch"
+    } catch (_: InvalidPackage) {
+      return "package"
+    } catch (_: NeedsPermission) {
+      return "permission"
     } catch (error: HttpFailure) {
       return if (error.status == 404) "missing" else "failed"
     } catch (_: SecurityException) {
@@ -94,11 +102,24 @@ class CarryallDownloadsModule : Module() {
 
   private suspend fun open(download: Download, file: File): Boolean {
     val request = download.request
-    val intent = request.outgoing(context, file)
-    val target = if (request.mode == "share") Intent.createChooser(intent, null) else intent
+    val installing = request.isPackage && request.mode != "share"
+    val intent = if (installing) request.installer(context, file) else request.outgoing(context, file)
+    val permitted = !installing || context.mayRequestInstalls()
+    val target = when {
+      !permitted -> context.installSettings()
+      request.mode == "share" -> Intent.createChooser(intent, null)
+      else -> intent
+    }
     return withContext(Dispatchers.Main) {
       if (!download.beginHandoff()) return@withContext false
-      appContext.throwingActivity.startActivity(target)
+      try {
+        appContext.throwingActivity.startActivity(target)
+      } catch (error: ActivityNotFoundException) {
+        if (permitted) throw error
+      } catch (error: SecurityException) {
+        if (permitted) throw error
+      }
+      if (!permitted) throw NeedsPermission()
       true
     }
   }

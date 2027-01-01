@@ -3,6 +3,7 @@ package expo.modules.downloads
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
+import android.provider.Settings
 import androidx.activity.result.ActivityResultRegistry
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.core.app.ActivityOptionsCompat
@@ -65,6 +66,49 @@ class HandoffTest {
     assertThrows(IllegalArgumentException::class.java) {
       request.copy(fileName = "app.apk").outgoing(context, file)
     }
+  }
+
+  @Test fun handsOnlyCheckedPackagesToTheInstaller() {
+    val apk = File(context.applicationInfo.sourceDir).copyTo(folder.newFile("carryall-12.apk"), true)
+    val own = context.installedPackage()
+    assertEquals(context.packageName, own.name)
+    assertTrue(own.signers.isNotEmpty())
+    val older = own.copy(versionCode = own.versionCode - 1)
+    val open = request.copy(fileName = "app.apk")
+    val update = open.copy(mode = "update", versionCode = own.versionCode.toDouble())
+
+    for (intent in listOf(
+      update.installer(context, apk, older),
+      open.installer(context, apk, own.copy(name = "org.example.app")),
+    )) {
+      assertEquals(Intent.ACTION_VIEW, intent.action)
+      assertEquals("application/vnd.android.package-archive", intent.type)
+      assertEquals("${context.packageName}.downloads", intent.data?.authority)
+      assertEquals(Intent.FLAG_GRANT_READ_URI_PERMISSION, intent.flags)
+      assertEquals(intent.data, intent.clipData?.getItemAt(0)?.uri)
+      assertEquals(1, intent.clipData?.itemCount)
+    }
+
+    for (installed in listOf(
+      own,
+      older.copy(name = "org.example.app"),
+      older.copy(signers = setOf("bb")),
+    )) {
+      assertThrows(InvalidPackage::class.java) { update.installer(context, apk, installed) }
+    }
+    assertThrows(InvalidPackage::class.java) { open.installer(context, apk, older) }
+
+    val broken = folder.newFile("broken.apk").apply { writeText("abc") }
+    for (packageRequest in listOf(open, update)) {
+      assertThrows(InvalidPackage::class.java) { packageRequest.installer(context, broken, older) }
+    }
+  }
+
+  @Test fun opensTheInstallSettingsForThisAppOnly() {
+    val settings = context.installSettings()
+    assertEquals(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, settings.action)
+    assertEquals(Uri.parse("package:${context.packageName}"), settings.data)
+    assertEquals(0, settings.flags)
   }
 
   private class Host : LifecycleOwner {
