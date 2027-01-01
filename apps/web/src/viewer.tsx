@@ -1,4 +1,4 @@
-import type { Chosen } from "@carryall/client/state/app";
+import type { Chosen, ShownText } from "@carryall/client/state/app";
 import type { Region } from "@carryall/client/view/crop";
 import type { Preview, TextFormat } from "@carryall/client/view/files";
 import {
@@ -8,9 +8,9 @@ import {
   previewOf,
 } from "@carryall/client/view/files";
 import type { Match, Version } from "@carryall/contracts/domain";
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
-import { ChevronLeft, ChevronRight, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Copy, X } from "lucide-react";
 import type { ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
 
@@ -20,6 +20,7 @@ import { Formatted, PartialNote } from "./formatted.tsx";
 import { useApp } from "./hooks.ts";
 import { Player } from "./media.tsx";
 import { Highlight, isTall } from "./picture.tsx";
+import { Toast } from "./toast.tsx";
 
 const FullPicture = ({
   box,
@@ -74,17 +75,44 @@ const Mark = ({ children }: { readonly children: ReactNode }): ReactNode => {
   );
 };
 
+const CopyText = (shown: ShownText): ReactNode => {
+  const copy = useAtomSet(useApp().copyText);
+
+  return (
+    <div className="sticky top-0 z-1 flex h-0 justify-end">
+      <button
+        aria-label="Copy text"
+        className={`${iconButton} bg-panel m-2`}
+        onClick={() => {
+          copy(shown);
+        }}
+        title="Copy text"
+        type="button"
+      >
+        <Copy aria-hidden className="size-[18px]" />
+      </button>
+    </div>
+  );
+};
+
 const TextPage = ({
   children,
+  copies = null,
   partial,
 }: {
   readonly children: ReactNode;
+  readonly copies?: string | null;
   readonly partial: boolean;
 }): ReactNode => (
   <div className="mx-auto w-full max-w-[900px]">
-    <pre className="bg-panel rounded-md p-5 font-mono text-[13px]/5 wrap-anywhere whitespace-pre-wrap">
-      {children}
-    </pre>
+    <div className="bg-panel rounded-xl">
+      {copies !== null && <CopyText partial={partial} text={copies} />}
+      <pre
+        className={`p-5 font-mono text-[13px]/5 wrap-anywhere whitespace-pre-wrap ${copies === null ? "" : "pr-14 max-[700px]:pr-16"}`}
+      >
+        {children}
+      </pre>
+    </div>
     {partial && <PartialNote />}
   </div>
 );
@@ -107,7 +135,10 @@ const StartOfText = ({
   });
 
   const plain = (
-    <TextPage partial={partial}>
+    <TextPage
+      copies={AsyncResult.isSuccess(result) && version.size > 0 ? text : null}
+      partial={partial}
+    >
       {version.size === 0 ? "This file is empty." : text}
     </TextPage>
   );
@@ -137,7 +168,7 @@ const TextAroundMatch = ({
     onFailure: () => <StartOfText format="plain" version={version} />,
     onInitial: () => <TextPage partial={false}>Loading</TextPage>,
     onSuccess: ({ value: { after, before, hit, partial } }) => (
-      <TextPage partial={partial}>
+      <TextPage copies={`${before}${hit}${after}`} partial={partial}>
         {before}
         <Mark>{hit}</Mark>
         {after}
@@ -331,6 +362,7 @@ export const Viewer = ({
           />
         </div>
       </div>
+      <Toast />
     </Modal>
   );
 };

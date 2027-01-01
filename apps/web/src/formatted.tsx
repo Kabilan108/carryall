@@ -16,45 +16,50 @@ import remarkGfm from "remark-gfm";
 import { useApp } from "./hooks.ts";
 import { Sheet } from "./sheet.tsx";
 
-const side = (numeric: boolean): string =>
-  numeric ? "text-right" : "text-left";
-
 const TableView = ({
   most,
   table: { columns, rows },
 }: {
   readonly most?: number;
   readonly table: Table;
-}): ReactNode => (
-  <table className="w-full border-separate border-spacing-0">
-    <thead>
-      <tr>
-        {columns.map(({ name, numeric }, at) => (
-          <th
-            className={`border-edge bg-raise sticky top-0 max-w-[420px] border-b px-3 py-2 font-semibold ${side(numeric)}`}
-            key={`${at} ${name}`}
-          >
-            {name}
-          </th>
-        ))}
-      </tr>
-    </thead>
-    <tbody>
-      {rows.slice(0, most).map((cells, line) => (
-        <tr key={`${line} ${cells[0]}`}>
+}): ReactNode => {
+  const wrap =
+    most === undefined ? "wrap-anywhere whitespace-pre-wrap" : "truncate";
+
+  const cell = (numeric: boolean) =>
+    `w-max max-w-[420px] ${wrap} ${numeric ? "ml-auto text-right" : "text-left"}`;
+
+  return (
+    <table className="w-full border-separate border-spacing-0">
+      <thead>
+        <tr>
           {columns.map(({ name, numeric }, at) => (
-            <td
-              className={`border-line max-w-[420px] border-b px-3 py-1.5 align-top ${most === undefined ? "wrap-break-word whitespace-pre-wrap" : "truncate"} ${side(numeric)}`}
+            <th
+              className="border-edge bg-raise sticky top-0 border-b px-3 py-2 align-bottom font-semibold"
               key={`${at} ${name}`}
             >
-              {cells[at]}
-            </td>
+              <div className={cell(numeric)}>{name}</div>
+            </th>
           ))}
         </tr>
-      ))}
-    </tbody>
-  </table>
-);
+      </thead>
+      <tbody>
+        {rows.slice(0, most).map((cells, line) => (
+          <tr key={`${line} ${cells[0]}`}>
+            {columns.map(({ name, numeric }, at) => (
+              <td
+                className="border-line border-b px-3 py-1.5 align-top"
+                key={`${at} ${name}`}
+              >
+                <div className={cell(numeric)}>{cells[at]}</div>
+              </td>
+            ))}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+};
 
 const components: Components = {
   a: ({ children, href = "" }) =>
@@ -118,7 +123,7 @@ export const Formatted = ({
       <div className="markdown p-4">{formatted}</div>
     ) : (
       <div className="mx-auto w-full max-w-[760px] self-start">
-        <div className="markdown bg-panel rounded-md p-8 text-[15px]/6 max-[700px]:p-5">
+        <div className="markdown bg-panel rounded-xl p-8 text-[15px]/6 max-[700px]:p-5">
           {formatted}
         </div>
         {!complete && <PartialNote />}
@@ -140,10 +145,10 @@ export const Formatted = ({
       )}
     </>
   ) : (
-    <div className="bg-panel mx-auto w-fit min-w-[min(720px,100%)] self-start rounded-md">
+    <div className="bg-panel scroll-thin mx-auto max-h-[100cqh] w-fit max-w-full min-w-[min(720px,100%)] self-start overflow-auto rounded-xl">
       <TableView table={table} />
       {table.rows.length !== table.total && (
-        <p className="text-dim px-3 py-2">
+        <p className="text-dim sticky left-0 w-fit px-3 py-2">
           Only the first {plural(table.rows.length, "row")} are shown. Download
           the file to see the rest.
         </p>

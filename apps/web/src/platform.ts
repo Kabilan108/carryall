@@ -57,7 +57,7 @@ const copyBySelection = (text: string): boolean => {
   field.readOnly = true;
   field.style.position = "fixed";
   field.style.opacity = "0";
-  document.body.append(field);
+  (document.querySelector("dialog[open]") ?? document.body).append(field);
   field.select();
   const copied = document.execCommand("copy"); // oxlint-disable-line typescript/no-deprecated -- the only way to copy on plain http, where navigator.clipboard is missing
   field.remove();

@@ -41,6 +41,11 @@ export interface Opening {
   readonly previewing: boolean;
 }
 
+export interface ShownText {
+  readonly partial: boolean;
+  readonly text: string;
+}
+
 export interface TextSpot {
   readonly id: ItemId;
   readonly number: number;
@@ -240,14 +245,21 @@ export const createApp = (platform: Platform) => {
     }
   );
 
-  const copyLink = runtime
-    .fn<string>()((text) =>
-      platform.copy(text).pipe(
-        Effect.andThen(notices.announce("Link copied")),
-        Effect.catchTag("CopyFailed", () =>
-          notices.complain("This browser didn’t allow copying")
-        )
+  const copying = (text: string, done: string) =>
+    platform.copy(text).pipe(
+      Effect.andThen(notices.announce(done)),
+      Effect.catchTag("CopyFailed", () =>
+        notices.complain("This browser didn’t allow copying")
       )
+    );
+
+  const copyLink = runtime
+    .fn<string>()((text) => copying(text, "Link copied"))
+    .pipe(Atom.keepAlive);
+
+  const copyText = runtime
+    .fn<ShownText>()(({ partial, text }) =>
+      copying(text, partial ? "Copied the part shown" : "Text copied")
     )
     .pipe(Atom.keepAlive);
 
@@ -329,6 +341,7 @@ export const createApp = (platform: Platform) => {
     contents,
     contentsOf,
     copyLink,
+    copyText,
     deleting,
     device,
     deviceKinds,
