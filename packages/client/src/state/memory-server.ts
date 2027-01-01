@@ -285,6 +285,7 @@ export class MemoryServer {
             new Status({
               acceptingUploads: true,
               device: this.from,
+              deviceKinds: { jacurutu: "laptop" },
               freeBytes: 1e12,
               version: "memory",
             })

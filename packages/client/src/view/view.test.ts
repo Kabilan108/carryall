@@ -21,6 +21,7 @@ import { failureText } from "./failures.ts";
 import {
   detailLabel,
   linksOf,
+  nameOf,
   newestVersion,
   previewOf,
   shorten,
@@ -43,6 +44,7 @@ import {
 import { Pasted, readPasted } from "./pasted.ts";
 import { edgeScroll } from "./rail.ts";
 import {
+  findMatch,
   foundFiles,
   foundPlaces,
   markWords,
@@ -122,6 +124,12 @@ const pdfWith = (pageCount: number | null) => {
     previewOf(item("a", [only]), only),
     detailLabel(item("a", [only]), only),
   ];
+};
+
+const shownArchive = (folder: boolean) => {
+  const only = version(1, 0, { fileName: "photos.tar.zst", folder });
+
+  return [nameOf(item("a", [only]), only), typeOf(item("a", [only]), only)];
 };
 
 const newest = (items: readonly Item[]) =>
@@ -245,6 +253,11 @@ describe("files", () => {
     ]);
   });
 
+  it("shows a folder without its archive ending, but not a real archive", () => {
+    assert.deepStrictEqual(shownArchive(true), ["photos", "folder"]);
+    assert.deepStrictEqual(shownArchive(false), ["photos.tar.zst", "archive"]);
+  });
+
   it("only links to web addresses", () => {
     assert.strictEqual(linkTo("https://a.example/b"), "https://a.example/b");
     assert.isNull(linkTo("data:text/html,<b>"));
@@ -268,12 +281,12 @@ describe("files", () => {
     assert.deepStrictEqual(links, [
       {
         label: "Always version 7",
-        text: "carryall/f/77777777…",
+        text: "carryall.example.ts.net/f/7777777777777777/koma-release.apk",
         url: "https://carryall.example.ts.net/f/7777777777777777/koma-release.apk",
       },
       {
         label: "Always the newest version",
-        text: "carryall/koma/latest",
+        text: "carryall.example.ts.net/koma/latest",
         url: "https://carryall.example.ts.net/koma/latest",
       },
     ]);
@@ -282,7 +295,7 @@ describe("files", () => {
   it("offers the moving link without an alias once there are versions", () => {
     assert.strictEqual(linkTexts([version(1, 0)]).length, 1);
     assert.deepStrictEqual(linkTexts([version(2, 0), version(1, 1)])[1], [
-      "carryall/i/0f3c9a71…/latest",
+      "carryall.ts.net/i/0f3c9a71-aaaa/latest",
       "https://carryall.ts.net/i/0f3c9a71-aaaa/latest",
     ]);
   });
@@ -393,7 +406,7 @@ describe("listing", () => {
         count,
       ]),
       [
-        ["All machines", 2],
+        ["All", 2],
         ["iPad", 1],
         ["sietch", 1],
       ]
@@ -407,7 +420,7 @@ describe("listing", () => {
         count,
       ]),
       [
-        ["All machines", 1],
+        ["All", 1],
         ["iPad", 0],
         ["sietch", 1],
       ]
@@ -510,6 +523,27 @@ describe("search", () => {
       marked("hello world", `hel${sign}wor`),
       "[hel]lo [wor]ld"
     );
+  });
+
+  it("finds the match in the text, whatever its spacing", () => {
+    const text = "timeout\nrelay (v2)\n\ttimeout  set to 30 s";
+
+    const match = new Match({
+      after: " set to",
+      before: "relay (v2) ",
+      box: null,
+      hit: "timeout",
+      page: null,
+      source: "text",
+    });
+
+    assert.deepStrictEqual(findMatch(text, match), {
+      hit: true,
+      start: 20,
+      text: "timeout",
+    });
+    assert.strictEqual(findMatch("other timeout", match)?.start, 6);
+    assert.isNull(findMatch("nothing", match));
   });
 
   it("keeps a place when other results arrive before it", () => {

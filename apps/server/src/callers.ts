@@ -68,8 +68,15 @@ const parseAddress = (text: string) =>
 
 const make = Effect.gen(function* make() {
   const tailscale = yield* Tailscale;
-  const { deviceNames, self } = yield* Settings;
+  const { deviceKinds, deviceNames, self } = yield* Settings;
   const readableNames = new Map(Object.entries(deviceNames));
+
+  const kinds = Object.fromEntries(
+    Object.entries(deviceKinds).map(([name, kind]) => [
+      readableNames.get(name) ?? name,
+      kind,
+    ])
+  );
 
   const devices = yield* Cache.makeWith(tailscale.deviceAt, {
     capacity: 256,
@@ -108,7 +115,7 @@ const make = Effect.gen(function* make() {
     return readableNames.get(name) ?? name;
   });
 
-  return { identify };
+  return { identify, kinds };
 });
 
 export class Callers extends Context.Service<

@@ -1,10 +1,12 @@
 import type { App } from "@carryall/client/state/app";
 import type { Size } from "@carryall/client/view/crop";
+import { Effect, Option } from "effect";
 import type { RefObject } from "react";
 import {
   createContext,
   useContext,
   useEffect,
+  useEffectEvent,
   useRef,
   useState,
   useSyncExternalStore,
@@ -43,6 +45,60 @@ const watchWindow = (listener: () => void): (() => void) => {
 
 export const useLayout = (): Layout =>
   useSyncExternalStore(watchWindow, readLayout, () => "wide");
+
+export type ListStyle = "gallery" | "list";
+
+const listStyleKey = "carryall:list-style";
+
+const readListStyle = Option.liftThrowable(() =>
+  window.localStorage.getItem(listStyleKey)
+);
+
+const saveListStyle = Option.liftThrowable((style: ListStyle) => {
+  window.localStorage.setItem(listStyleKey, style);
+});
+
+export const useListStyle = (): readonly [
+  ListStyle,
+  (style: ListStyle) => void,
+] => {
+  const [style, setStyle] = useState<ListStyle>(() =>
+    Option.contains(readListStyle(), "list") ? "list" : "gallery"
+  );
+
+  return [
+    style,
+    (next) => {
+      setStyle(next);
+      saveListStyle(next);
+    },
+  ];
+};
+
+export const useAfter = (
+  millis: number,
+  waiting: boolean,
+  run: () => void,
+  restart?: number
+): void => {
+  const finish = useEffectEvent(run);
+
+  useEffect(
+    () =>
+      Effect.runCallback(
+        waiting
+          ? Effect.sleep(millis).pipe(
+              Effect.andThen(
+                Effect.sync(() => {
+                  finish();
+                })
+              )
+            )
+          : Effect.void
+      ),
+    [millis, restart, waiting]
+  );
+};
 
 export const useSize = (): readonly [
   RefObject<HTMLSpanElement | null>,

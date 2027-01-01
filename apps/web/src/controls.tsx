@@ -1,6 +1,7 @@
 import { senderNames } from "@carryall/client/view/files";
 import type { Segment } from "@carryall/client/view/search";
 import type { Sender } from "@carryall/contracts/domain";
+import type { LucideIcon } from "lucide-react";
 import { Bot, Search, UserRound, X } from "lucide-react";
 import type { ReactNode, Ref } from "react";
 import { useLayoutEffect, useRef } from "react";
@@ -14,12 +15,17 @@ export const quiet =
 export const iconButton =
   "grid size-9 shrink-0 place-items-center rounded-lg text-dim hover:bg-raise hover:text-ink max-[700px]:size-12 pointer-coarse:min-h-11 pointer-coarse:min-w-11";
 
+export const senderIcons: Readonly<Record<Sender, LucideIcon>> = {
+  agent: Bot,
+  you: UserRound,
+};
+
 export const SenderName = ({
   addedBy,
 }: {
   readonly addedBy: Sender;
 }): ReactNode => {
-  const Icon = addedBy === "agent" ? Bot : UserRound;
+  const Icon = senderIcons[addedBy];
 
   return (
     <span className="inline-flex items-center gap-1.5 align-top">

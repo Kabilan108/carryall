@@ -2,8 +2,8 @@ import type { App, Chosen } from "@carryall/client/state/app";
 import type { Region } from "@carryall/client/view/crop";
 import type { Preview } from "@carryall/client/view/files";
 import { nameOf, pictureOf, previewOf } from "@carryall/client/view/files";
+import { findMatch } from "@carryall/client/view/search";
 import type { Match, Version } from "@carryall/contracts/domain";
-import { filePath } from "@carryall/contracts/routes";
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
 import { ChevronLeft, ChevronRight, X } from "lucide-react";
@@ -12,6 +12,7 @@ import type { ReactNode } from "react";
 import { iconButton, Modal } from "./controls.tsx";
 import { DownloadButton } from "./details.tsx";
 import { useApp } from "./hooks.ts";
+import { Player } from "./media.tsx";
 import { Highlight } from "./picture.tsx";
 
 const FullPicture = ({
@@ -37,11 +38,17 @@ const FullPicture = ({
   </span>
 );
 
+const showMark = (mark: HTMLElement | null): void => {
+  mark?.scrollIntoView({ block: "center" });
+};
+
 const TextContents = ({
   app,
+  match,
   version,
 }: {
   readonly app: App;
+  readonly match: Match | null;
   readonly version: Version;
 }): ReactNode => {
   const text = useAtomValue(app.textPreview(version));
@@ -52,10 +59,28 @@ const TextContents = ({
     onSuccess: ({ value }) => value,
   });
 
+  const found =
+    match?.source === "text" && AsyncResult.isSuccess(text)
+      ? findMatch(text.value, match)
+      : null;
+
   return (
     <div className="mx-auto w-full max-w-[900px]">
       <pre className="bg-panel rounded-md p-5 font-mono text-[13px]/5 wrap-anywhere whitespace-pre-wrap">
-        {version.size === 0 ? "This file is empty." : shown}
+        {version.size === 0 && "This file is empty."}
+        {version.size > 0 && found === null && shown}
+        {found && (
+          <>
+            {shown.slice(0, found.start)}
+            <mark
+              className="bg-mark text-on-amber rounded-[3px]"
+              ref={showMark}
+            >
+              {found.text}
+            </mark>
+            {shown.slice(found.start + found.text.length)}
+          </>
+        )}
       </pre>
       {version.size > app.textPreviewBytes && (
         <p className="text-dim mt-3">
@@ -78,33 +103,22 @@ const Contents = ({
   readonly preview: Preview;
 }): ReactNode => {
   const app = useApp();
-  const file = filePath(version.sha256, version.fileName);
 
   if (preview === "text") {
-    return <TextContents app={app} version={version} />;
+    return <TextContents app={app} match={match} version={version} />;
   }
 
-  if (preview === "video") {
+  if (preview === "audio" || preview === "video") {
     return (
-      <video
-        aria-label={nameOf(item, version)}
-        className="m-auto max-h-full max-w-full rounded-md"
-        controls
-        playsInline
-        preload="metadata"
-        src={file}
-      />
-    );
-  }
-
-  if (preview === "audio") {
-    return (
-      <audio
-        aria-label={nameOf(item, version)}
-        className="m-auto w-full max-w-[560px]"
-        controls
-        preload="metadata"
-        src={file}
+      <Player
+        className={
+          preview === "video"
+            ? "m-auto max-h-full max-w-full"
+            : "m-auto w-full max-w-[560px]"
+        }
+        item={item}
+        kind={preview}
+        version={version}
       />
     );
   }

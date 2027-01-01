@@ -107,9 +107,20 @@ export class Uploaded extends Schema.Class<Uploaded>("Uploaded")({
   ),
 }) {}
 
+export const DeviceKind = Schema.Literals([
+  "desktop",
+  "laptop",
+  "phone",
+  "server",
+  "tablet",
+]);
+
+export type DeviceKind = typeof DeviceKind.Type;
+
 export class Status extends Schema.Class<Status>("Status")({
   version: Schema.String,
   device: Schema.String,
+  deviceKinds: Schema.Record(Schema.String, DeviceKind),
   freeBytes: Schema.Int,
   acceptingUploads: Schema.Boolean,
 }) {}

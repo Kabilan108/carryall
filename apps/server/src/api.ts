@@ -4,6 +4,7 @@ import { Effect, Layer } from "effect";
 import { HttpApiBuilder } from "effect/http-api";
 
 import { version } from "../package.json";
+import { Callers } from "./callers.ts";
 import { Caller } from "./guard.ts";
 import { Items } from "./items.ts";
 import { Processing } from "./processing/processing.ts";
@@ -64,6 +65,7 @@ const SystemHandlers = HttpApiBuilder.group(
   CarryallApi,
   "system",
   Effect.fnUntraced(function* handleSystem(handlers) {
+    const callers = yield* Callers;
     const search = yield* Search;
     const uploads = yield* Uploads;
 
@@ -75,6 +77,7 @@ const SystemHandlers = HttpApiBuilder.group(
         return new Status({
           acceptingUploads: available > 0,
           device: yield* Caller,
+          deviceKinds: callers.kinds,
           freeBytes,
           version,
         });

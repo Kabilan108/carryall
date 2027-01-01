@@ -10,15 +10,20 @@ import { useSize } from "./hooks.ts";
 import { TextSheet } from "./sheet.tsx";
 import { TypeIcon } from "./type-icon.tsx";
 
+const tallest = 1.9;
+
 export const Picture = ({
   className,
+  imageClassName = "size-full object-cover",
   item,
   version,
 }: {
   readonly className: string;
+  readonly imageClassName?: string;
   readonly item: Item;
   readonly version: Version;
 }): ReactNode => {
+  const [isTall, setIsTall] = useState(false);
   const [broken, setBroken] = useState<string | null>(null);
   const path = thumbnailOf(item, version);
   const type = typeOf(item, version);
@@ -37,12 +42,15 @@ export const Picture = ({
       ) : (
         <img
           alt=""
-          className={`size-full object-cover ${isPage ? "object-top" : ""}`}
+          className={`${imageClassName} ${isPage || isTall ? "object-top" : ""}`}
           decoding="async"
           draggable={false}
           loading="lazy"
           onError={() => {
             setBroken(path);
+          }}
+          onLoad={({ currentTarget: { naturalHeight, naturalWidth } }) => {
+            setIsTall(naturalHeight > naturalWidth * tallest);
           }}
           src={path}
         />

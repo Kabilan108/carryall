@@ -123,7 +123,7 @@ export const machineTabs = (
   );
 
   return [
-    { count: entries.length, from: null, label: "All machines" },
+    { count: entries.length, from: null, label: "All" },
     ...machines.map(([from, count]) => ({ count, from, label: from })),
   ];
 };

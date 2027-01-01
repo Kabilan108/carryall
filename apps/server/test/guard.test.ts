@@ -34,6 +34,10 @@ describe("callers", () => {
 
       const local = yield* request(server, "GET", "/api/status");
       assert.strictEqual(deviceIn(local.body), "sietch");
+
+      const { deviceKinds } = yield* server.api.system.status();
+      assert.deepStrictEqual(deviceKinds, { "Pixel 9": "phone" });
+
       const item = yield* put(server, { contents: "a" });
       assert.strictEqual(item.versions[0].from, "sietch");
     }).pipe(Effect.provide(TestPlatform))

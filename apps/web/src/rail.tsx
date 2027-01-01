@@ -13,7 +13,7 @@ const daySections = (scroller: HTMLElement | null): readonly HTMLElement[] => [
   ...(scroller?.querySelectorAll<HTMLElement>("[data-day]") ?? []),
 ];
 
-const useDayInView = (
+export const useDayInView = (
   scroller: RefObject<HTMLElement | null>,
   days: readonly RailDay[]
 ): number | null => {
@@ -74,11 +74,9 @@ const Place = ({
 );
 
 export const Rail = ({
-  dots,
   onOpenPlace,
   scroller,
 }: {
-  readonly dots: number;
   readonly onOpenPlace: () => void;
   readonly scroller: RefObject<HTMLElement | null>;
 }): ReactNode => {
@@ -247,7 +245,7 @@ export const Rail = ({
           <button
             aria-current={day === current ? "date" : undefined}
             aria-label={label}
-            className="group hover:bg-raise aria-[current]:bg-raise flex max-h-10 min-h-6 flex-1 basis-10 items-center justify-between rounded-[7px] pr-2.5 pl-3 text-left focus-visible:-outline-offset-2 aria-[current]:font-semibold max-[1280px]:px-2"
+            className="hover:bg-raise aria-[current]:bg-raise flex max-h-10 min-h-6 flex-1 basis-10 items-center justify-between rounded-[7px] pr-2.5 pl-3 text-left focus-visible:-outline-offset-2 aria-[current]:font-semibold max-[1280px]:px-2"
             key={day}
             onClick={({ detail }) => {
               if (detail === 0) {
@@ -259,22 +257,12 @@ export const Rail = ({
             type="button"
           >
             {shortName}
-            <span aria-hidden className="flex gap-[3px]">
-              {Array.from({ length: Math.min(count, dots) }, (_, dot) => (
-                <span
-                  className="group-aria-[current]:bg-amber size-[5px] rounded-full bg-[#767b82]"
-                  key={dot}
-                />
-              ))}
+            <span aria-hidden className="text-note text-dim font-normal">
+              {count}
             </span>
           </button>
         ))}
       </div>
-      <p className="text-dim text-note px-3 pt-4 max-[1280px]:px-2">
-        {kept
-          ? "Kept files stay until you delete them."
-          : "Files are deleted after 14 days unless you keep them."}
-      </p>
       {drag && (
         <div
           aria-hidden

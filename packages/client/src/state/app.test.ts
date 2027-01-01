@@ -217,27 +217,29 @@ describe("item list", () => {
 });
 
 describe("selection", () => {
-  it.effect("falls back to the first file and notices a missing one", () =>
-    Effect.gen(function* test() {
-      const { app, registry } = yield* start([
-        fileItem("old", "old.txt", 2),
-        fileItem("new", "new.txt"),
-      ]);
+  it.effect(
+    "stays empty until a file is picked, and notices a missing one",
+    () =>
+      Effect.gen(function* test() {
+        const { app, registry } = yield* start([
+          fileItem("old", "old.txt", 2),
+          fileItem("new", "new.txt"),
+        ]);
 
-      assert.strictEqual(registry.get(app.selected)?.item.name, "new.txt");
+        assert.isNull(registry.get(app.selected));
 
-      registry.set(app.selection, { id: ItemId.make("old"), version: null });
-      assert.strictEqual(registry.get(app.selected)?.item.name, "old.txt");
+        registry.set(app.selection, { id: ItemId.make("old"), version: null });
+        assert.strictEqual(registry.get(app.selected)?.item.name, "old.txt");
 
-      registry.set(app.openItem, {
-        id: ItemId.make("gone"),
-        previewing: false,
-      });
-      assert.isNull(registry.get(app.selected));
+        registry.set(app.openItem, {
+          id: ItemId.make("gone"),
+          previewing: false,
+        });
+        assert.isNull(registry.get(app.selected));
 
-      registry.set(app.openItem, { id: null, previewing: false });
-      assert.strictEqual(registry.get(app.selected)?.item.name, "new.txt");
-    })
+        registry.set(app.openItem, { id: null, previewing: false });
+        assert.isNull(registry.get(app.selected));
+      })
   );
 });
 
@@ -245,21 +247,27 @@ describe("while the list changes", () => {
   const older = fileItem("older", "older.txt", 1);
   const newer = fileItem("newer", "newer.txt");
 
-  it.effect("keeps showing the same file until the user asks for others", () =>
+  it.effect("keeps the picked file until it is filtered out or deleted", () =>
     Effect.gen(function* test() {
       const { app, registry, server } = yield* start([older]);
       const shown = () => registry.get(app.selected)?.item.id;
 
+      registry.set(app.selection, { id: older.id, version: null });
       server.change([newer, older]);
       yield* TestClock.adjust("2 seconds");
       assert.strictEqual(shown(), older.id);
 
-      registry.set(app.filters, { ...noFilters });
-      assert.strictEqual(shown(), newer.id);
-
-      server.change([older]);
-      yield* TestClock.adjust("2 seconds");
+      registry.set(app.filters, { ...noFilters, from: "sietch" });
       assert.strictEqual(shown(), older.id);
+
+      registry.set(app.filters, { ...noFilters, from: "iPad" });
+      assert.isUndefined(shown());
+
+      registry.set(app.filters, noFilters);
+      registry.set(app.selection, { id: older.id, version: null });
+      server.change([newer]);
+      yield* TestClock.adjust("2 seconds");
+      assert.isUndefined(shown());
     })
   );
 
@@ -404,6 +412,7 @@ describe("keep and delete", () => {
       registry.set(app.openPlace, true);
 
       assert.deepStrictEqual(names(), ["b.txt"]);
+      registry.set(app.selection, { id: ItemId.make("b"), version: null });
       assert.isNull(registry.get(app.selected)?.version.expiresAt);
     })
   );
@@ -469,6 +478,8 @@ describe("search", () => {
       assert.deepStrictEqual(server.searches, ["timeout"]);
       assert.isFalse(registry.get(app.contents).search.pending);
       assert.deepStrictEqual(names(), ["b.txt"]);
+
+      registry.set(app.selection, { id: ItemId.make("b"), version: null });
       assert.deepStrictEqual(registry.get(app.selected)?.match, match);
 
       registry.set(app.filters, { ...noFilters, from: "iPad" });
@@ -513,59 +524,47 @@ describe("search results", () => {
     Effect.gen(function* test() {
       const { app, registry, server } = yield* start([fileItem("a", "a.txt")]);
       registry.mount(app.onScreen);
-      registry.mount(app.panel);
 
       const screen = () => {
         const { groups, total, waiting, words } = registry.get(app.onScreen);
 
-        return [
-          words,
-          waiting,
-          total,
-          groups.length,
-          registry.get(app.panel)?.item.name,
-        ];
+        return [words, waiting, total, groups.length];
       };
 
       server.answers = (words) => (words === "nothing" ? [] : [hitOn("a")]);
-      assert.deepStrictEqual(screen(), ["", false, 1, 1, "a.txt"]);
+      assert.deepStrictEqual(screen(), ["", false, 1, 1]);
       registry.set(app.query, "time");
-      assert.deepStrictEqual(screen(), ["", true, 1, 1, "a.txt"]);
+      assert.deepStrictEqual(screen(), ["", true, 1, 1]);
 
       yield* TestClock.adjust("300 millis");
-      assert.deepStrictEqual(screen(), ["time", false, 1, 1, "a.txt"]);
+      assert.deepStrictEqual(screen(), ["time", false, 1, 1]);
 
       registry.set(app.query, "nothing");
-      assert.deepStrictEqual(screen(), ["time", true, 1, 1, "a.txt"]);
+      assert.deepStrictEqual(screen(), ["time", true, 1, 1]);
 
       yield* TestClock.adjust("300 millis");
       registry.set(app.query, "nothing at all");
-      assert.deepStrictEqual(screen(), [
-        "nothing at all",
-        false,
-        0,
-        0,
-        undefined,
-      ]);
+      assert.deepStrictEqual(screen(), ["nothing at all", false, 0, 0]);
     })
   );
 
-  it.effect("returns to the first file when the search is cleared", () =>
+  it.effect("lets go of the picked file when the search changes", () =>
     Effect.gen(function* test() {
       const { app, registry, server } = yield* start([
         fileItem("a", "a.txt"),
         fileItem("b", "b.txt", 1),
       ]);
 
-      const shown = () => String(registry.get(app.selected)?.item.id);
-
       server.answers = () => [hitOn("b")];
       registry.set(app.query, "timeout");
       yield* TestClock.adjust("300 millis");
-      assert.strictEqual(shown(), "b");
+      assert.isNull(registry.get(app.selected));
+
+      registry.set(app.selection, { id: ItemId.make("b"), version: null });
+      assert.deepStrictEqual(registry.get(app.selected)?.match, match);
 
       registry.set(app.query, "");
-      assert.strictEqual(shown(), "a");
+      assert.isNull(registry.get(app.selected));
     })
   );
 
@@ -589,8 +588,9 @@ describe("search results", () => {
       assert.strictEqual(groups[0]?.entries[0]?.version.number, 1);
       assert.deepStrictEqual(
         tabs.map(({ label }) => label),
-        ["All machines", "sietch"]
+        ["All", "sietch"]
       );
+      registry.set(app.selection, { id: koma.id, version: null });
       assert.strictEqual(registry.get(app.selected)?.version.number, 1);
 
       registry.set(app.filters, { ...noFilters, addedBy: "you" });
@@ -598,35 +598,33 @@ describe("search results", () => {
     })
   );
 
-  it.effect(
-    "shows the first result when a filter excludes the picked one",
-    () =>
-      Effect.gen(function* test() {
-        const koma = withVersions(fileItem("koma", "koma.txt"), {
-          from: "iPad",
-          number: 2,
-        });
+  it.effect("lets go of the picked result when a filter excludes it", () =>
+    Effect.gen(function* test() {
+      const koma = withVersions(fileItem("koma", "koma.txt"), {
+        from: "iPad",
+        number: 2,
+      });
 
-        const photo = withVersions(fileItem("photo", "photo.txt", 1), {
-          from: "Pixel 9",
-          number: 2,
-        });
+      const photo = withVersions(fileItem("photo", "photo.txt", 1), {
+        from: "Pixel 9",
+        number: 2,
+      });
 
-        const { app, registry, server } = yield* start([koma, photo]);
-        server.answers = () => [hitOn("koma"), hitOn("photo", 2)];
-        registry.set(app.query, "timeout");
-        yield* TestClock.adjust("300 millis");
-        registry.set(app.openItem, { id: koma.id, previewing: false });
+      const { app, registry, server } = yield* start([koma, photo]);
+      server.answers = () => [hitOn("koma"), hitOn("photo", 2)];
+      registry.set(app.query, "timeout");
+      yield* TestClock.adjust("300 millis");
+      registry.set(app.openItem, { id: koma.id, previewing: false });
 
-        registry.set(app.filters, { ...noFilters, from: "Pixel 9" });
+      registry.set(app.filters, { ...noFilters, from: "Pixel 9" });
 
-        assert.strictEqual(registry.get(app.selected)?.item.id, photo.id);
-        assert.isNull(registry.get(app.openItem));
+      assert.isNull(registry.get(app.selected));
+      assert.isNull(registry.get(app.openItem));
 
-        registry.set(app.openItem, { id: photo.id, previewing: false });
-        registry.set(app.filters, noFilters);
-        assert.strictEqual(registry.get(app.selected)?.item.id, photo.id);
-      })
+      registry.set(app.openItem, { id: photo.id, previewing: false });
+      registry.set(app.filters, noFilters);
+      assert.strictEqual(registry.get(app.selected)?.item.id, photo.id);
+    })
   );
 });
 

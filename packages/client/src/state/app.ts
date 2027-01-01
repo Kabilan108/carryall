@@ -1,6 +1,6 @@
-import type { Item, ItemId, Version } from "@carryall/contracts/domain";
+import type { Item, ItemId, Status, Version } from "@carryall/contracts/domain";
 import { filePath } from "@carryall/contracts/routes";
-import { Effect, Option } from "effect";
+import { Effect } from "effect";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { AsyncResult, Atom } from "effect/reactivity";
 
@@ -41,17 +41,13 @@ export interface Opening {
   readonly previewing: boolean;
 }
 
-interface Automatic {
-  readonly filters: Filters;
-  readonly id: ItemId;
-  readonly words: string;
-}
-
 const nothingSelected: Selection = { id: null, version: null };
 
 const textPreviewBytes = 200_000;
 
 const firstLinesBytes = 2048;
+
+const noKinds: Status["deviceKinds"] = {};
 
 const nothingFound: Answer = { hits: [], words: "" };
 
@@ -142,24 +138,6 @@ export const createApp = (platform: Platform) => {
     get(contents).groups.flatMap((group) => group.entries)
   );
 
-  const automatic = Atom.make((get): Automatic | null => {
-    const { filters: wanted, groups, words } = get(contents);
-    const shown = groups.flatMap((group) => group.entries);
-    const previous = Option.getOrNull(get.self<Automatic | null>());
-
-    if (
-      previous?.filters === wanted &&
-      previous.words === words &&
-      shown.some(({ item }) => item.id === previous.id)
-    ) {
-      return previous;
-    }
-
-    const [first] = shown;
-
-    return first ? { filters: wanted, id: first.item.id, words } : null;
-  });
-
   const opened = Atom.make<ItemId | null>(null).pipe(Atom.keepAlive);
 
   const openItem = Atom.writable(
@@ -178,19 +156,8 @@ export const createApp = (platform: Platform) => {
   );
 
   const selected = Atom.make((get): Entry | null => {
-    const known = get(items.listing).items;
     const picked = get(selection);
-    const pickedItem = findItem(known, picked.id);
-
-    if (
-      pickedItem === null &&
-      picked.id !== null &&
-      picked.id === get(opened)
-    ) {
-      return null;
-    }
-
-    const item = pickedItem ?? findItem(known, get(automatic)?.id ?? null);
+    const item = findItem(get(items.listing).items, picked.id);
 
     if (item === null) {
       return null;
@@ -200,23 +167,13 @@ export const createApp = (platform: Platform) => {
       get(entries).find((each) => each.item.id === item.id) ??
       entryOf(item, newestVersion(item));
 
-    const version =
-      pickedItem &&
-      item.versions.find(({ number }) => number === picked.version);
+    const version = item.versions.find(
+      ({ number }) => number === picked.version
+    );
 
     return !version || version.number === entry.version.number
       ? entry
       : entryOf(item, version);
-  });
-
-  const panel = Atom.make((get): Entry | null => {
-    const entry = get(selected);
-
-    const { failed, pending } = get(contents).search;
-
-    return pending && !failed
-      ? Option.getOrNull(get.self<Entry | null>())
-      : entry;
   });
 
   const asked = Atom.make<Chosen | null>(null).pipe(Atom.keepAlive);
@@ -252,7 +209,6 @@ export const createApp = (platform: Platform) => {
       const { id } = context.get(selection);
 
       if (
-        context.get(search.words) !== "" &&
         id !== null &&
         !context.get(entries).some(({ item }) => item.id === id)
       ) {
@@ -282,13 +238,23 @@ export const createApp = (platform: Platform) => {
     )
     .pipe(Atom.keepAlive);
 
-  const device = runtime.atom(
-    Effect.gen(function* device() {
+  const status = runtime.atom(
+    Effect.gen(function* status() {
       const { system } = yield* Carryall;
-      const status = yield* system.status();
 
-      return status.device;
+      return yield* system.status();
     })
+  );
+
+  const device = Atom.make((get) =>
+    AsyncResult.map(get(status), (known) => known.device)
+  );
+
+  const deviceKinds = Atom.make((get) =>
+    AsyncResult.getOrElse(
+      AsyncResult.map(get(status), (known) => known.deviceKinds),
+      () => noKinds
+    )
   );
 
   const startOf = (bytes: number) => {
@@ -322,6 +288,7 @@ export const createApp = (platform: Platform) => {
     copyLink,
     deleting,
     device,
+    deviceKinds,
     filters: chosenFilters,
     firstLines,
     notice: notices.notice,
@@ -330,7 +297,6 @@ export const createApp = (platform: Platform) => {
     openItem,
     openPlace,
     origin,
-    panel,
     place,
     query: setQuery,
     selected,

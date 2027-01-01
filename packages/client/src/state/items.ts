@@ -6,6 +6,7 @@ import { Atom } from "effect/reactivity";
 import { Carryall } from "../api.ts";
 import type { Failure } from "../view/failures.ts";
 import { failureText } from "../view/failures.ts";
+import { nameOf, newestVersion } from "../view/files.ts";
 import type { Notices } from "./notices.ts";
 
 export interface Listing {
@@ -106,10 +107,11 @@ export const createItems = (
 
   const remove = runtime
     .fn<Removal>()(
-      ({ item: { id, versions, ...item }, version }) =>
+      ({ item, version }) =>
         change(
           Effect.gen(function* requestRemoval() {
             const { items } = yield* Carryall;
+            const { id, versions } = item;
             const number = versions.length === 1 ? versions[0].number : version;
 
             yield* number === null
@@ -118,7 +120,7 @@ export const createItems = (
 
             yield* notices.announce(
               number === null || versions.length === 1
-                ? `${item.name} deleted`
+                ? `${nameOf(item, newestVersion(item))} deleted`
                 : `Version ${number} deleted`
             );
           })

@@ -47,6 +47,35 @@ export const markWords = (text: string, query: string): readonly Segment[] => {
   return segments;
 };
 
+const spaced = (text: string): string =>
+  text
+    .split(/\s+/u)
+    .map((part) => part.replaceAll(/[$()*+./?[\\\]^{|}]/gu, String.raw`\$&`))
+    .join(String.raw`\s+`);
+
+export const findMatch = (text: string, match: Match): Segment | null => {
+  const { after, before, hit } = match;
+
+  for (const [lead, trail] of [
+    [before, after],
+    [before, ""],
+    ["", ""],
+  ] as const) {
+    const found = new RegExp(
+      `(?<lead>${spaced(lead)})(?<hit>${spaced(hit)})${spaced(trail)}`,
+      "u"
+    ).exec(text);
+
+    if (found?.groups) {
+      const { hit: words = "", lead: skipped = "" } = found.groups;
+
+      return { hit: true, start: found.index + skipped.length, text: words };
+    }
+  }
+
+  return null;
+};
+
 const inContents = (match: Match): boolean => match.source !== "name";
 
 const findEntry = (

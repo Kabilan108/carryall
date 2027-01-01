@@ -143,6 +143,7 @@ describe("search results", () => {
     <RegistryProvider>
       <AppContext value={app}>
         <Days
+          gallery
           groups={[
             {
               day: 0,
