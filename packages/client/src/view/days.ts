@@ -33,10 +33,15 @@ const formatDay = (
 const yearOf = (place: Place, day: number): string =>
   formatDay(place, day, { year: "numeric" });
 
-export const dateName = (place: Place, day: number, today: number): string =>
+export const dateName = (
+  place: Place,
+  day: number,
+  today: number,
+  month: "long" | "short" = "long"
+): string =>
   formatDay(place, day, {
     day: "numeric",
-    month: "long",
+    month,
     ...(yearOf(place, day) !== yearOf(place, today) &&
       Math.abs(today - day) > 180 && { year: "numeric" }),
   });

@@ -1,5 +1,5 @@
 import type { CarryallApi } from "@carryall/contracts/api";
-import type { Item, Sha256, UploadId } from "@carryall/contracts/domain";
+import type { Sha256, Uploaded, UploadId } from "@carryall/contracts/domain";
 import { UploadIncomplete } from "@carryall/contracts/errors";
 import { uploadContentPath } from "@carryall/contracts/routes";
 import { Duration, Effect, Predicate, Schedule, Schema } from "effect";
@@ -146,12 +146,12 @@ export const upload = Effect.fn("upload")(function* upload(
       reached(offset);
     }
 
-    const item: Item = yield* uploads.finish({
+    const uploaded: Uploaded = yield* uploads.finish({
       params: { id },
       payload: { sha256: yield* sha256 },
     });
 
-    return item;
+    return uploaded;
   });
 
   return yield* sendRestAndFinish.pipe(

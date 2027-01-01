@@ -19,7 +19,7 @@
 
 - An **item** gets a random ID on its first upload. That ID never changes.
 - Each **version** is identified by a SHA-256 hash of its contents. Identical contents are stored once.
-- **Adding a version is always deliberate.** Use `--as koma` on the command line, or "Add as new version" on the page. Two files that happen to be called `image.png` stay separate items.
+- **Adding a version is always deliberate.** Use `--update koma` on the command line, or "Add as new version" on the page. `--as koma` only names something new, and fails if the name is taken. Two files that happen to be called `image.png` stay separate items.
 - **Two links.** One always opens that exact version. The other always opens the newest.
 - **Keep is per item.** A kept item and all of its versions stay until you delete them. You can delete a single old version by hand.
 - If an item isn't kept, each version is deleted 14 days after it was added. The item goes when its last version does.

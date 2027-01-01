@@ -1,22 +1,33 @@
 import { Carryall } from "@carryall/client/api";
 import type { SendRange } from "@carryall/client/uploader";
 import { TransferFailed, upload } from "@carryall/client/uploader";
-import { newestFirst, newestVersion } from "@carryall/client/view/files";
-import type { Alias, UploadId } from "@carryall/contracts/domain";
-import { UploadTarget } from "@carryall/contracts/domain";
-import { HashMismatch } from "@carryall/contracts/errors";
+import { dateName, dayOf } from "@carryall/client/view/days";
+import { newestVersion } from "@carryall/client/view/files";
+import type { UploadId } from "@carryall/contracts/domain";
+import { Alias, Uploaded, UploadTarget } from "@carryall/contracts/domain";
+import type { AliasTaken } from "@carryall/contracts/errors";
 import { writeHeader } from "@carryall/contracts/routes";
-import { Config, Effect, Fiber, Option } from "effect";
+import { Clock, Config, DateTime, Effect, Fiber, Option, Schema } from "effect";
 import { HttpBody, HttpClient, HttpClientRequest } from "effect/http";
 
 import { hashFile } from "./hash.ts";
-import { describe, nameAndSize, print, progressLine } from "./output.ts";
+import { locateItem } from "./locate.ts";
+import {
+  describe,
+  nameAndSize,
+  print,
+  printable,
+  progressLine,
+} from "./output.ts";
 import { Problem } from "./problem.ts";
 import { nothingSaved, savedUpload } from "./saved-uploads.ts";
 import { serverUrl } from "./server.ts";
 import { openSource } from "./source.ts";
 
-const [NewItem, , AliasTarget] = UploadTarget.members;
+const [NewItem, ExistingItem, AliasTarget, NewAlias] = UploadTarget.members;
+
+const isItemId = (given: string): boolean =>
+  Schema.is(Schema.String.check(Schema.isGUID()))(given);
 
 const setting = (name: string) =>
   Config.String(name).pipe(Config.withDefault(""));
@@ -66,15 +77,93 @@ export interface PutOptions {
   readonly as: Option.Option<Alias>;
   readonly keep: boolean;
   readonly name: Option.Option<string>;
+  readonly update: Option.Option<string>;
 }
+
+const addedNote = Effect.fnUntraced(function* addedNote({
+  createdAt,
+  from,
+}: {
+  readonly createdAt: number;
+  readonly from: string;
+}) {
+  const place = { locale: "en-US", zone: DateTime.zoneMakeLocal() };
+  const today = dayOf(place, yield* Clock.currentTimeMillis);
+
+  return `added from ${from} on ${dateName(place, dayOf(place, createdAt), today, "short")}`;
+});
+
+const explainTaken = Effect.fnUntraced(function* explainTaken({
+  _tag,
+  alias,
+  item,
+}: AliasTaken) {
+  const version = newestVersion(item);
+
+  const advice =
+    item.kind === "link"
+      ? "Choose another name."
+      : `To add a new version of it, use --update ${alias}. Otherwise choose another name.`;
+
+  return yield* new Problem({
+    code: _tag,
+    message: `"${alias}" is already used by ${version.fileName}, ${yield* addedNote(version)}. ${advice}`,
+  });
+});
+
+const outcomeNote = Effect.fnUntraced(function* outcomeNote({
+  item,
+  outcome,
+  previous,
+  version,
+}: Uploaded) {
+  const name = item.alias ?? version.fileName;
+
+  if (outcome === "unchanged") {
+    return `${name} already has these contents, ${yield* addedNote(version)}. No version was added.`;
+  }
+
+  return previous === null
+    ? `Created ${name}. Nothing had that name.`
+    : `Added a new version to ${name}. The previous one was ${yield* addedNote(previous)}.`;
+});
+
+const updateTarget = Effect.fnUntraced(function* updateTarget(given: string) {
+  if (given.includes("/") || isItemId(given)) {
+    const { id } = yield* locateItem(given);
+
+    return ExistingItem.make({ id });
+  }
+
+  const alias = Schema.decodeOption(Alias)(given);
+
+  if (Option.isNone(alias)) {
+    return yield* new Problem({
+      code: "InvalidArguments",
+      message: `"${given}" can't be an alias. Use 1 to 63 lowercase letters, digits or hyphens, starting with a letter or digit.`,
+    });
+  }
+
+  return AliasTarget.make({ alias: alias.value });
+});
+
+const targetOf = ({ as, update }: PutOptions) => {
+  if (Option.isSome(as)) {
+    return Effect.succeed(NewAlias.make({ alias: as.value }));
+  }
+
+  return Option.isSome(update)
+    ? updateTarget(update.value)
+    : Effect.succeed(NewItem.make({}));
+};
 
 const putLink = Effect.fn("putLink")(function* putLink(options: PutOptions) {
   const { items } = yield* Carryall;
 
-  if (Option.isSome(options.as) || Option.isSome(options.name)) {
+  if ([options.as, options.name, options.update].some(Option.isSome)) {
     return yield* new Problem({
       code: "NotForLinks",
-      message: "--as and --name don't work with web links.",
+      message: "--as, --update and --name don't work with web links.",
     });
   }
 
@@ -86,18 +175,19 @@ const putLink = Effect.fn("putLink")(function* putLink(options: PutOptions) {
     },
   });
 
-  return { item, version: newestVersion(item) };
+  return new Uploaded({
+    item,
+    outcome: "created",
+    previous: null,
+    version: newestVersion(item),
+  });
 });
 
 const putFile = Effect.fn("putFile")(function* putFile(options: PutOptions) {
+  const target = yield* targetOf(options);
   const source = yield* openSource(options.source);
   const fileName = Option.getOrElse(options.name, () => source.fileName);
   const { folder, size } = source;
-
-  const target = Option.match(options.as, {
-    onNone: () => NewItem.make({}),
-    onSome: (alias) => AliasTarget.make({ alias }),
-  });
 
   const payload = {
     addedBy: yield* addedBy,
@@ -138,9 +228,16 @@ const putFile = Effect.fn("putFile")(function* putFile(options: PutOptions) {
 
   const resume = Effect.fnUntraced(
     function* resume(id: UploadId) {
-      const item = yield* send(id);
+      const uploaded = yield* send(id);
+      const { item, version } = uploaded;
 
-      return newestVersion(item).sha256 === (yield* contents) ? item : null;
+      const stands =
+        version.sha256 === (yield* contents) &&
+        (Option.isSome(options.as) ||
+          (version.number === newestVersion(item).number &&
+            (!("alias" in target) || item.alias === target.alias)));
+
+      return stands ? uploaded : null;
     },
     Effect.catchTags({
       HashMismatch: () => Effect.succeed(null),
@@ -154,34 +251,39 @@ const putFile = Effect.fn("putFile")(function* putFile(options: PutOptions) {
     yield* saved.forget;
   }
 
-  const item = resumed ?? (yield* send(null));
+  const uploaded = resumed ?? (yield* send(null));
   yield* saved.forget;
-  const sha256 = yield* contents;
 
-  const version = newestFirst(item).find(
-    (one) => one.sha256 === sha256 && one.folder === folder
-  );
+  return uploaded;
+});
 
-  return version === undefined
-    ? yield* new HashMismatch({
-        actual: newestVersion(item).sha256,
-        expected: sha256,
-      })
-    : { item, version };
+const bothNames = new Problem({
+  code: "InvalidArguments",
+  message: "Use --as or --update, not both.",
 });
 
 export const put = Effect.fn("put")(function* put(options: PutOptions) {
-  const { item, version } = yield* /^https?:\/\//iu.test(options.source)
-    ? putLink(options)
-    : Effect.scoped(putFile(options));
+  yield* Option.isSome(options.as) && Option.isSome(options.update)
+    ? bothNames
+    : Effect.void;
 
+  const uploaded = yield* /^https?:\/\//iu.test(options.source)
+    ? putLink(options)
+    : Effect.scoped(putFile(options)).pipe(
+        Effect.catchTag("AliasTaken", explainTaken)
+      );
+
+  const { item, outcome, previous, version } = uploaded;
   const described = yield* describe(item, version);
 
   const lines = [
     nameAndSize(described),
     described.link,
     ...(described.alias === null ? [] : [described.latest]),
+    ...(Option.isSome(options.update)
+      ? [printable(yield* outcomeNote(uploaded))]
+      : []),
   ];
 
-  yield* print(described, lines.join("\n"));
+  yield* print({ ...described, outcome, previous }, lines.join("\n"));
 });

@@ -10,10 +10,10 @@ What the server, page and command line must do. `plan.md` says why. The prototyp
 
 ## Uploads
 
-1. `create` reserves an upload. It fails with `DriveFull` when the free space left after this upload would drop below `CARRYALL_MIN_FREE_BYTES` (default 100 GB).
+1. `create` reserves an upload. It fails with `DriveFull` when the free space left after this upload would drop below `CARRYALL_MIN_FREE_BYTES` (default 100 GB). It also checks the target, so a name clash fails before anything is sent.
 2. `PATCH /api/uploads/:id/content?offset=N` appends the raw request body. `N` must equal the bytes already stored, else 409 `OffsetMismatch`. A body that would pass the declared size is refused. When a connection drops, the bytes received so far count. One writer per upload at a time.
-3. `get` returns the stored offset, also after a restart.
-4. `finish` checks size, computes SHA-256, compares it with the client's when given, then creates or extends the item. Calling it again after success returns the same item.
+3. `get` returns the stored offset, also after a restart. Until the upload is finished, it checks the target again.
+4. `finish` checks size, computes SHA-256, compares it with the client's when given, then checks the target once more and creates or extends the item. It returns the item, the version with these contents, and an `outcome`: `created`, `added` or `unchanged`. For `added`, `previous` says when and from where the version before it came. Calling it again after success returns the same version and outcome.
 5. Uploads untouched for 24 hours are removed.
 
 Bodies are streamed. Nothing holds a whole file in memory.
@@ -21,6 +21,7 @@ Bodies are streamed. Nothing holds a whole file in memory.
 ## Items
 
 - Target `NewItem` always makes a new item, even when the name or contents already exist.
+- Target `NewAlias` makes a new item with that alias. If an item already has it, the upload fails with `AliasTaken`, which includes that item. When several uploads want one free alias, the first to finish gets it.
 - Target `Alias` adds a version to the item with that alias, or makes the item and sets the alias.
 - Target `Item` adds a version to that item.
 - Adding contents identical to an item's newest version returns that item unchanged, unless one is a folder and the other a file.
@@ -75,8 +76,11 @@ Bodies are streamed. Nothing holds a whole file in memory.
 `carry --help` lists commands. `carry <command> --help` lists arguments and flags. `CARRYALL_URL` sets the server origin.
 
 - Runs marked by `AI_AGENT`, `CLAUDECODE`, `CODEX_THREAD_ID`, `T3CODE_THREAD_ID` or `CARRYALL_AGENT=1` upload as `agent`. Anything else is `you`.
-- `put` prints the file name, size and file link. With `--as` it also prints the alias's latest link. Use `put --json` for the version number.
-- Repeating the same `put` can resume an unchanged file while the server still has the upload. Folders and stdin start over. A folder is sent as `<name>.tar.zst` and recorded as a folder.
+- `put` always makes a new item. `put --as koma` also names it, and fails if the name is taken, saying what has it.
+- `put --update koma` adds a version to `koma`, or creates it when the name is free, because names disappear with their items. It also takes an ID or a Carryall link, and fails if that matches nothing. A value written like an ID is never used as a new name.
+- `--as` and `--update` can't be combined or used with web links.
+- `put` prints the file name, size and file link, and the latest link when the item has an alias. With `--update` it then says whether it created the item, added a version or changed nothing. `put --json` has this as `outcome` and `previous`, and the version number as `version`.
+- Repeating the same `put` can resume an unchanged file while the server still has the upload. If the upload had already finished, `--as` returns the item it made. Folders and stdin start over. A folder is sent as `<name>.tar.zst` and recorded as a folder.
 - `get` checks the hash of a temporary file beside the target before saving it. It replaces an existing file only with `--force`.
 - `get` unpacks a folder, or saves the archive with `--no-extract`. The folder takes the file name without `.tar.zst`. `--to` names an existing folder to put it in, or a path that doesn't exist yet.
 - `get` never merges a folder into something that exists or replaces it, even with `--force`.

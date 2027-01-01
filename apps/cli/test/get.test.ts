@@ -53,7 +53,7 @@ layer(Bench.layer, { excludeTestServices: true })("carry get", (it) => {
       yield* write("draft.txt", "first");
       const first = yield* json(Described, ["put", "draft.txt", "--as=draft"]);
       yield* write("draft.txt", "second");
-      yield* run(["put", "draft.txt", "--as=draft"]);
+      yield* run(["put", "draft.txt", "--update=draft"]);
 
       yield* run(["get", "draft", "--to", "newest.txt"]);
       yield* run(["get", "draft", "--version", "1", "--to", "old.txt"]);

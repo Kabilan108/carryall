@@ -5,6 +5,7 @@ import {
   ItemId,
   ItemKind,
   Sha256,
+  Uploaded,
   UploadTarget,
   Version,
 } from "@carryall/contracts/domain";
@@ -76,6 +77,19 @@ const StoredFile = Schema.Struct({
 export type StoredFile = typeof StoredFile.Type;
 
 export const Target = UploadTarget.pipe(Schema.toTaggedUnion("_tag"));
+
+export const UploadResult = Schema.fromJsonString(
+  Schema.Struct({
+    itemId: ItemId,
+    number: Schema.Int,
+    outcome: Uploaded.fields.outcome,
+    previous: Uploaded.fields.previous,
+  })
+);
+
+export type UploadResult = typeof UploadResult.Type;
+
+const encodeResult = Schema.encodeEffect(UploadResult);
 
 const noItem = new NotFound({ what: "item" });
 
@@ -176,12 +190,28 @@ const make = Effect.gen(function* make() {
     return row?.id ?? null;
   });
 
+  const checkFree = Effect.fnUntraced(function* checkFree(
+    alias: Alias,
+    owner: ItemId | null
+  ) {
+    const id = yield* idWithAlias(alias);
+
+    yield* id === null || id === owner
+      ? Effect.void
+      : get(id).pipe(Effect.flatMap((item) => new AliasTaken({ alias, item })));
+  });
+
   const resolveTarget = Effect.fn("Items.resolveTarget")(
     function* resolveTarget(target: UploadTarget) {
       const id = yield* Target.match(target, {
         Alias: ({ alias }) =>
           checkAlias(alias).pipe(Effect.andThen(idWithAlias(alias))),
         Item: (item) => Effect.succeed(item.id),
+        NewAlias: ({ alias }) =>
+          checkAlias(alias).pipe(
+            Effect.andThen(checkFree(alias, null)),
+            Effect.as(null)
+          ),
         NewItem: () => Effect.succeed(null),
       });
 
@@ -196,6 +226,25 @@ const make = Effect.gen(function* make() {
         : item;
     }
   );
+
+  const checkTarget = Effect.fn("Items.checkTarget")(
+    (target: UploadTarget) => resolveTarget(target).pipe(Effect.asVoid),
+    changes.withPermits(1)
+  );
+
+  const uploaded = Effect.fn("Items.uploaded")(function* uploaded({
+    itemId,
+    number,
+    outcome,
+    previous,
+  }: UploadResult) {
+    const item = yield* get(itemId);
+    const version = item.versions.find((one) => one.number === number);
+
+    return version === undefined
+      ? yield* new NotFound({ what: "version" })
+      : new Uploaded({ item, outcome, previous, version });
+  });
 
   const setKept = Effect.fnUntraced(function* setKept(
     id: ItemId,
@@ -225,9 +274,7 @@ const make = Effect.gen(function* make() {
 
     if (existing === null) {
       yield* sql`INSERT INTO items ${sql.insert({
-        alias: Target.guards.Alias(addition.target)
-          ? addition.target.alias
-          : null,
+        alias: "alias" in addition.target ? addition.target.alias : null,
         createdAt: now,
         id,
         kept: kept ? 1 : 0,
@@ -256,7 +303,7 @@ const make = Effect.gen(function* make() {
 
     yield* queueSteps(sql, sql`sha256 = ${addition.sha256}`);
 
-    return id;
+    return { itemId: id, number: taken.number };
   });
 
   const add = Effect.fn("Items.add")(
@@ -264,22 +311,34 @@ const make = Effect.gen(function* make() {
       const existing = yield* resolveTarget(addition.target);
       yield* blobs.place(addition.uploadId, addition.sha256);
 
-      const id = yield* Effect.gen(function* record() {
+      const result = yield* Effect.gen(function* record() {
         const newest = existing?.versions[0];
 
         const unchanged =
           newest?.sha256 === addition.sha256 &&
           newest.folder === addition.folder;
 
-        const itemId =
+        const recorded: UploadResult =
           existing !== null && unchanged
-            ? existing.id
-            : yield* insertVersion(existing, addition);
+            ? {
+                itemId: existing.id,
+                number: newest.number,
+                outcome: "unchanged",
+                previous: null,
+              }
+            : {
+                ...(yield* insertVersion(existing, addition)),
+                outcome: newest === undefined ? "created" : "added",
+                previous:
+                  newest === undefined
+                    ? null
+                    : { createdAt: newest.createdAt, from: newest.from },
+              };
 
         const newlyKept = existing !== null && !existing.kept && addition.kept;
 
         if (newlyKept) {
-          yield* setKept(itemId, true);
+          yield* setKept(recorded.itemId, true);
         }
 
         if (!unchanged || newlyKept) {
@@ -287,14 +346,18 @@ const make = Effect.gen(function* make() {
         }
 
         const now = yield* Clock.currentTimeMillis;
-        yield* sql`UPDATE uploads SET itemId = ${itemId}, touchedAt = ${now} WHERE id = ${addition.uploadId}`;
+        yield* sql`UPDATE uploads SET ${sql.update({
+          itemId: recorded.itemId,
+          result: yield* encodeResult(recorded),
+          touchedAt: now,
+        })} WHERE id = ${addition.uploadId}`;
 
-        return itemId;
+        return recorded;
       }).pipe(sql.withTransaction, Effect.orDie);
 
       yield* blobs.removeUpload(addition.uploadId);
 
-      return yield* get(id);
+      return yield* uploaded(result);
     },
     Effect.uninterruptible,
     changes.withPermits(1)
@@ -306,11 +369,7 @@ const make = Effect.gen(function* make() {
 
       if (alias !== undefined && alias !== null) {
         yield* checkAlias(alias);
-        const owner = yield* idWithAlias(alias);
-
-        if (owner !== null && owner !== id) {
-          return yield* new AliasTaken({ alias });
-        }
+        yield* checkFree(alias, id);
       }
 
       yield* Effect.gen(function* record() {
@@ -448,6 +507,7 @@ const make = Effect.gen(function* make() {
   return {
     add,
     all,
+    checkTarget,
     findFile,
     get,
     newestFile,
@@ -456,9 +516,9 @@ const make = Effect.gen(function* make() {
     removeExpired,
     removeUnusedBlobs,
     removeVersion,
-    resolveTarget,
     revision,
     update,
+    uploaded,
   };
 });
 

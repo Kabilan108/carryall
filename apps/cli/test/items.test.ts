@@ -100,7 +100,7 @@ layer(Bench.layer, { excludeTestServices: true })("carry items", (it) => {
     Effect.gen(function* test() {
       const { json, run } = yield* Bench;
       const first = yield* add("log.txt", "one", "--as", "log");
-      yield* add("log.txt", "two", "--as", "log");
+      yield* add("log.txt", "two", "--update", "log");
       const second = yield* run(["rm", "log", "--version", "2"]);
       const [left] = yield* json(Listed, ["ls"]);
       const removed = yield* json(Removed, ["rm", "log"]);
@@ -117,7 +117,7 @@ layer(Bench.layer, { excludeTestServices: true })("carry items", (it) => {
     Effect.gen(function* test() {
       const { json } = yield* Bench;
       const first = yield* add("pinned.txt", "pin one", "--as", "pinned");
-      const second = yield* add("pinned.txt", "pin two", "--as", "pinned");
+      const second = yield* add("pinned.txt", "pin two", "--update", "pinned");
       const removed = yield* json(Removed, ["rm", first.link]);
 
       assert.deepStrictEqual(removed, { id: first.id, version: 1 });
@@ -131,8 +131,8 @@ layer(Bench.layer, { excludeTestServices: true })("carry items", (it) => {
     Effect.gen(function* test() {
       const { json } = yield* Bench;
       const first = yield* add("aba.txt", "a side", "--as", "aba");
-      yield* add("aba.txt", "b side", "--as", "aba");
-      yield* add("aba.txt", "a side", "--as", "aba");
+      yield* add("aba.txt", "b side", "--update", "aba");
+      yield* add("aba.txt", "a side", "--update", "aba");
       const refused = yield* reportedBy(["rm", first.link]);
       const kept = yield* json(Described, ["keep", first.link]);
 

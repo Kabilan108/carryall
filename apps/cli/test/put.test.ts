@@ -1,8 +1,26 @@
 import { assert, layer } from "@effect/vitest";
-import { Effect, FileSystem } from "effect";
+import { Clock, Effect, FileSystem } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import { Bench, Described, read, reportedBy, write } from "./support.ts";
+import {
+  Bench,
+  Described,
+  Put,
+  read,
+  rename,
+  reportedBy,
+  write,
+} from "./support.ts";
+
+const today = Clock.currentTimeMillis.pipe(
+  Effect.map((now) =>
+    new Intl.DateTimeFormat("en-US", {
+      day: "numeric",
+      month: "short",
+      timeZone: "UTC",
+    }).format(now)
+  )
+);
 
 const agentVariables: [string, string][] = [
   ["AI_AGENT", "x"],
@@ -56,22 +74,211 @@ layer(Bench.layer, { excludeTestServices: true })("carry put", (it) => {
     })
   );
 
-  it.effect("adds versions with --as and prints both links", () =>
+  it.effect("always makes a new item without a name", () =>
+    Effect.gen(function* test() {
+      const { json } = yield* Bench;
+      yield* write("plain.txt", "plain");
+      const first = yield* json(Put, ["put", "plain.txt"]);
+      const second = yield* json(Put, ["put", "plain.txt"]);
+
+      assert.notStrictEqual(second.id, first.id);
+      assert.strictEqual(second.outcome, "created");
+      assert.isNull(second.previous);
+    })
+  );
+
+  it.effect("creates with --as, then says what has the name", () =>
     Effect.gen(function* test() {
       const { json, run, url } = yield* Bench;
-      yield* write("koma.apk", "one");
-      const first = yield* json(Described, ["put", "koma.apk", "--as", "koma"]);
-      yield* write("koma.apk", "two");
-      const second = yield* json(Described, ["put", "koma.apk", "--as=koma"]);
-      const again = yield* run(["put", "koma.apk", "--as", "koma"]);
+      yield* write("app-release.apk", "one");
+      const first = yield* run(["put", "app-release.apk", "--as", "koma"]);
+      yield* write("other.txt", "two");
+      const clash = yield* run(["put", "other.txt", "--as=koma"]);
+      const reported = yield* reportedBy(["put", "other.txt", "--as", "koma"]);
+      const kept = yield* json(Described, ["keep", "koma"]);
+      const day = yield* today;
 
+      assert.match(first.stdout, /^app-release\.apk {2}3 B\n.*\n.*\n$/u);
+      assert.include(first.stdout, `${url}/koma/latest\n`);
+      assert.strictEqual(clash.code, 1);
+      assert.strictEqual(clash.stdout, "");
+      assert.strictEqual(
+        clash.stderr,
+        `carry: "koma" is already used by app-release.apk, added from testbox on ${day}. To add a new version of it, use --update koma. Otherwise choose another name.\n`
+      );
+      assert.strictEqual(reported.error.code, "AliasTaken");
+      assert.strictEqual(kept.version, 1);
+    })
+  );
+
+  it.effect("doesn't suggest --update when a web link has the name", () =>
+    Effect.gen(function* test() {
+      const { json } = yield* Bench;
+      const { id } = yield* json(Described, ["put", "https://example.com/x"]);
+
+      yield* rename(id, "site");
+      yield* write("site.txt", "site");
+      const taken = yield* reportedBy(["put", "site.txt", "--as", "site"]);
+      const update = yield* reportedBy(["put", "site.txt", "--update", "site"]);
+
+      assert.strictEqual(
+        taken.error.message,
+        `"site" is already used by example.com/x, added from testbox on ${yield* today}. Choose another name.`
+      );
+      assert.strictEqual(update.error.code, "Refused");
+    })
+  );
+
+  it.effect("creates, adds or leaves a version with --update", () =>
+    Effect.gen(function* test() {
+      const { json, run, url } = yield* Bench;
+      const args = ["put", "build.apk", "--update", "build"];
+      const sha256 = yield* write("build.apk", "one");
+      const created = yield* run(args);
+      yield* write("build.apk", "two");
+      const added = yield* run(args);
+      const unchanged = yield* run(args);
+      const again = yield* json(Put, args);
+      yield* write("build.apk", "three");
+      const third = yield* json(Put, args);
+      const day = yield* today;
+
+      assert.deepStrictEqual(created, {
+        code: 0,
+        stderr: "",
+        stdout: `build.apk  3 B\n${url}/f/${sha256.slice(0, 16)}/build.apk\n${url}/build/latest\nCreated build. Nothing had that name.\n`,
+      });
+
+      assert.include(
+        added.stdout,
+        `/build/latest\nAdded a new version to build. The previous one was added from testbox on ${day}.\n`
+      );
+
+      assert.include(
+        unchanged.stdout,
+        `/build/latest\nbuild already has these contents, added from testbox on ${day}. No version was added.\n`
+      );
+
+      assert.deepInclude(again, {
+        outcome: "unchanged",
+        previous: null,
+        version: 2,
+      });
+
+      assert.deepInclude(third, { outcome: "added", version: 3 });
+      assert.strictEqual(third.previous?.from, "testbox");
+    })
+  );
+
+  it.effect("updates by ID or link, or creates nothing", () =>
+    Effect.gen(function* test() {
+      const { json, run, url } = yield* Bench;
+      yield* write("target.txt", "version 1");
+      const first = yield* json(Put, ["put", "target.txt"]);
+      const unknown = "0b0e7a52-5c1f-4f0e-9d43-6f6f3c1f2a10";
+      const before = yield* run(["ls"]);
+
+      for (const missing of [
+        unknown,
+        unknown.toUpperCase(),
+        `${url}/i/${unknown}`,
+        `${url}/nobody/latest`,
+        `${url}/f/0123456789abcdef/target.txt`,
+        "nobody/latest",
+      ]) {
+        const refused = yield* reportedBy([
+          "put",
+          "target.txt",
+          "--update",
+          missing,
+        ]);
+
+        assert.strictEqual(refused.error.code, "NotFound", missing);
+      }
+
+      assert.strictEqual((yield* run(["ls"])).stdout, before.stdout);
+
+      for (const [index, reference] of [
+        first.id,
+        first.latest,
+        first.link,
+      ].entries()) {
+        yield* write("target.txt", `version ${index + 2}`);
+
+        const updated = yield* json(Put, [
+          "put",
+          "target.txt",
+          "--update",
+          reference,
+        ]);
+
+        assert.strictEqual(updated.id, first.id);
+        assert.strictEqual(updated.version, index + 2);
+      }
+
+      yield* write("target.txt", "last");
+      const last = yield* run(["put", "target.txt", "--update", first.id]);
+      assert.include(last.stdout, "Added a new version to target.txt. ");
+    })
+  );
+
+  it.effect("updates an item whose name looks like an ID", () =>
+    Effect.gen(function* test() {
+      const { json } = yield* Bench;
+      const name = "5f3c2f0a-7a39-4b43-8a43-1c9b1f0f7d11";
+      yield* write("odd.txt", "one");
+      const first = yield* json(Put, ["put", "odd.txt", "--as", name]);
+      yield* write("odd.txt", "two");
+      const second = yield* json(Put, ["put", "odd.txt", "--update", name]);
+
+      assert.strictEqual(first.alias, name);
       assert.strictEqual(second.id, first.id);
       assert.strictEqual(second.version, 2);
-      assert.strictEqual(second.latest, `${url}/koma/latest`);
-      assert.strictEqual(
-        again.stdout,
-        `koma.apk  3 B\n${second.link}\n${url}/koma/latest\n`
+    })
+  );
+
+  it.effect("lets only one of several --as at once win", () =>
+    Effect.gen(function* test() {
+      const { run } = yield* Bench;
+      const names = ["race-1.txt", "race-2.txt", "race-3.txt"];
+
+      for (const name of names) {
+        yield* write(name, name);
+      }
+
+      const results = yield* Effect.forEach(
+        names,
+        (name) => run(["put", name, "--as", "race"]),
+        { concurrency: "unbounded" }
       );
+
+      assert.sameMembers(
+        results.map(({ code }) => code),
+        [0, 1, 1]
+      );
+
+      for (const { stderr } of results.filter(({ code }) => code === 1)) {
+        assert.include(stderr, '"race" is already used by race-');
+      }
+    })
+  );
+
+  it.effect("names folders like files", () =>
+    Effect.gen(function* test() {
+      const fs = yield* FileSystem.FileSystem;
+      const { file, json } = yield* Bench;
+      yield* fs.makeDirectory(file("pages"));
+      yield* write("pages/index.html", "<p>");
+      const first = yield* json(Put, ["put", "pages", "--as", "pages"]);
+      const clash = yield* reportedBy(["put", "pages", "--as", "pages"]);
+      yield* write("pages/index.html", "<b>");
+      const second = yield* json(Put, ["put", "pages", "--update", "pages"]);
+
+      assert.strictEqual(first.outcome, "created");
+      assert.include(clash.error.message, "pages.tar.zst");
+      assert.strictEqual(second.outcome, "added");
+      assert.strictEqual(second.kind, "folder");
+      assert.strictEqual(second.version, 2);
     })
   );
 
@@ -150,7 +357,16 @@ layer(Bench.layer, { excludeTestServices: true })("carry put", (it) => {
       assert.strictEqual(described.kind, "link");
       assert.strictEqual(described.url, "https://example.com/a?b=c");
       assert.match(described.link, /\/i\/[^/]+$/u);
+
+      const update = yield* reportedBy([
+        "put",
+        "https://example.com",
+        "--update",
+        "example",
+      ]);
+
       assert.strictEqual(refused.error.code, "NotForLinks");
+      assert.strictEqual(update.error.code, "NotForLinks");
     })
   );
 
@@ -193,6 +409,30 @@ layer(Bench.layer, { excludeTestServices: true })("carry put", (it) => {
       ]);
 
       const invalid = yield* reportedBy(["put", "x", "--as", "Not Valid"]);
+
+      const invalidUpdate = yield* reportedBy([
+        "put",
+        "reserved.txt",
+        "--update",
+        "Not Valid",
+      ]);
+
+      const reservedUpdate = yield* reportedBy([
+        "put",
+        "reserved.txt",
+        "--update",
+        "api",
+      ]);
+
+      const both = yield* reportedBy([
+        "put",
+        "reserved.txt",
+        "--as",
+        "one",
+        "--update",
+        "one",
+      ]);
+
       const nothing = yield* reportedBy(["put"]);
       const unset = yield* reportedBy(["status"], { url: "" });
 
@@ -206,6 +446,9 @@ layer(Bench.layer, { excludeTestServices: true })("carry put", (it) => {
       assert.strictEqual(missing.code, 1);
       assert.strictEqual(reserved.error.code, "Refused");
       assert.strictEqual(invalid.error.code, "InvalidArguments");
+      assert.strictEqual(invalidUpdate.error.code, "InvalidArguments");
+      assert.strictEqual(reservedUpdate.error.code, "Refused");
+      assert.strictEqual(both.error.code, "InvalidArguments");
       assert.strictEqual(nothing.error.code, "InvalidArguments");
       assert.strictEqual(unset.error.code, "NotConfigured");
       assert.strictEqual(offline.error.code, "Unreachable");

@@ -81,10 +81,12 @@ const putArchive = Effect.fnUntraced(function* putArchive(
       )
     );
 
-    return yield* uploads.finish({
+    const { item } = yield* uploads.finish({
       params: { id },
       payload: { sha256: null },
     });
+
+    return item;
   }).pipe(
     Effect.provide(Layer.provideMerge(Carryall.layer(url), BunHttpClient.layer))
   );
@@ -340,13 +342,13 @@ layer(Bench.layer, { excludeTestServices: true })("carry folders", (it) => {
       const { file, json, run } = yield* Bench;
       yield* write("mixed.txt", "a file");
       yield* run(["put", "mixed.txt", "--as", "mixed"]);
-      const folder = yield* putFolder("mixed", "--as", "mixed");
+      const folder = yield* putFolder("mixed", "--update", "mixed");
       yield* run(["get", "mixed", "--no-extract"]);
 
       const archive = yield* json(Described, [
         "put",
         "mixed.tar.zst",
-        "--as",
+        "--update",
         "mixed",
       ]);
 

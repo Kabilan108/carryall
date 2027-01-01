@@ -4,6 +4,7 @@ import {
   ItemId,
   Sha256,
   Upload,
+  Uploaded,
   UploadId,
   UploadTarget,
   Version,
@@ -54,6 +55,13 @@ const item = new Item({
       thumbnail: "none",
     }),
   ],
+});
+
+const uploaded = new Uploaded({
+  item,
+  outcome: "created",
+  previous: null,
+  version: item.versions[0],
 });
 
 interface Stored {
@@ -147,7 +155,7 @@ class MemoryServer {
                   });
                 }
 
-                return item;
+                return uploaded;
               })
             )
             .handle("cancel", () => Effect.void)
@@ -238,7 +246,7 @@ describe("upload", () => {
       const server = new MemoryServer();
       const result = yield* run({ server });
 
-      assert.deepStrictEqual(result.exit, Exit.succeed(item));
+      assert.deepStrictEqual(result.exit, Exit.succeed(uploaded));
       assert.deepStrictEqual(result.starts, [0, chunkBytes, chunkBytes * 2]);
       assert.deepStrictEqual(server.finishes, [sha256]);
       assert.strictEqual(result.progress[0], 0);
@@ -354,7 +362,7 @@ describe("upload", () => {
       unlucky.cutAnswers = 100;
       const never = yield* run({ server: unlucky });
 
-      assert.deepStrictEqual(result.exit, Exit.succeed(item));
+      assert.deepStrictEqual(result.exit, Exit.succeed(uploaded));
       assert.strictEqual(server.finishes.length, 2);
       assert.isTrue(Exit.isFailure(never.exit));
       assert.strictEqual(unlucky.finishes.length, 7);

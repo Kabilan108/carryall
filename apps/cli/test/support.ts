@@ -1,4 +1,11 @@
-import { ItemKind, Sender, Sha256 } from "@carryall/contracts/domain";
+import { Carryall } from "@carryall/client/api";
+import {
+  Alias,
+  ItemId,
+  ItemKind,
+  Sender,
+  Sha256,
+} from "@carryall/contracts/domain";
 import {
   BunHttpClient,
   BunServices,
@@ -174,6 +181,7 @@ const makeBench = Effect.gen(function* makeBench() {
           CARRYALL_URL: options.url ?? url,
           HOME: folder,
           PATH,
+          TZ: "UTC",
           TMPDIR: folder,
           ...options.env,
         },
@@ -252,6 +260,14 @@ export const Described = Schema.Struct({
   version: Schema.Int,
 });
 
+export const Put = Schema.Struct({
+  ...Described.fields,
+  outcome: Schema.String,
+  previous: Schema.NullOr(
+    Schema.Struct({ createdAt: Schema.Int, from: Schema.String })
+  ),
+});
+
 export const Reported = Schema.fromJsonString(
   Schema.Struct({
     error: Schema.Struct({ code: Schema.String, message: Schema.String }),
@@ -283,6 +299,23 @@ export const hashOf = Effect.fnUntraced(function* hashOf(name: string) {
   const bytes = yield* fs.readFile(bench.file(name));
 
   return new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
+});
+
+export const rename = Effect.fnUntraced(function* rename(
+  id: string,
+  name: string
+) {
+  const { url } = yield* Bench;
+
+  yield* Carryall.pipe(
+    Effect.flatMap(({ items }) =>
+      items.update({
+        params: { id: ItemId.make(id) },
+        payload: { alias: Alias.make(name) },
+      })
+    ),
+    Effect.provide(Carryall.layer(url).pipe(Layer.provide(BunHttpClient.layer)))
+  );
 });
 
 export const reportedBy = Effect.fnUntraced(function* reportedBy(

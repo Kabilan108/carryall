@@ -6,6 +6,7 @@ import {
   Sha256,
   Status,
   Upload,
+  Uploaded,
   UploadId,
   UploadTarget,
   Version,
@@ -256,9 +257,15 @@ export class MemoryServer {
             this.uploads.delete(params.id);
 
             const item = this.#add(upload, now, null);
+            const [version, previous = null] = item.versions;
             yield* this.lateness;
 
-            return item;
+            return new Uploaded({
+              item,
+              outcome: previous === null ? "created" : "added",
+              previous,
+              version,
+            });
           })
         )
         .handle("cancel", ({ params }) =>

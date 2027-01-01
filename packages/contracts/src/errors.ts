@@ -1,5 +1,7 @@
 import { Schema } from "effect";
 
+import { Item } from "./domain.ts";
+
 export class NotFound extends Schema.TaggedError<NotFound>()(
   "NotFound",
   { what: Schema.String },
@@ -14,7 +16,7 @@ export class Refused extends Schema.TaggedError<Refused>()(
 
 export class AliasTaken extends Schema.TaggedError<AliasTaken>()(
   "AliasTaken",
-  { alias: Schema.String },
+  { alias: Schema.String, item: Item },
   { httpApiStatus: 409 }
 ) {}
 

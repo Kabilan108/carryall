@@ -7,12 +7,13 @@ Point `CARRYALL_URL` at the same server on both machines. If a transfer fails, r
 - If the user shared a file by name, run `carry find data.csv` and pass the matching link to `carry get`. The match may be an older version.
 - If a file upload stops, repeat the same command to resume it. Folders and stdin start over.
 
-## Publish updates under one name
+## Name a file
 
-Check `carry ls --json` before picking an alias. Each alias belongs to one item across all devices and agents. Reusing it adds a version to that item without warning, even if the files are unrelated.
+Use `--as` to name something new. Use `--update` when you'll keep replacing the same file, like a build.
 
-Choose 1 to 63 lowercase ASCII letters, digits or hyphens, starting with a letter or digit. Carryall reserves `api`, `f`, `i` and `assets`. Saved web links cannot take new versions.
+- `carry put app.apk --as koma` fails if the name is taken, and says what has it.
+- `carry put app.apk --update koma` adds a version, or creates `koma` if the name is free. It also takes an ID or a Carryall link, which must match an item.
 
-Run `carry put data.csv --as readings --json`. Use `link` for these contents or `latest` for a link that follows updates. Only JSON includes the `version` number.
+Names are 1 to 63 lowercase letters, digits or hyphens, starting with a letter or digit. `api`, `f`, `i` and `assets` are reserved. A name disappears when its item expires.
 
-If the contents match the latest version, Carryall returns that version without adding one. To undo a confirmed new version, use `carry rm readings --version N`. Omitting `--version` here deletes the entire item.
+With `--json`, `outcome` is `created`, `added` or `unchanged`. Use `link` for these contents or `latest` for a link that follows updates. To undo an added version, use `carry rm koma --version N`. Without `--version`, this deletes the whole item.

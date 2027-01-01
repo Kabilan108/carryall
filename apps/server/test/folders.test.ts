@@ -67,7 +67,8 @@ describe("folders", () => {
         for (const statement of [
           "ALTER TABLE versions DROP COLUMN folder",
           "ALTER TABLE uploads DROP COLUMN folder",
-          "DELETE FROM effect_sql_migrations WHERE migration_id = 4",
+          "ALTER TABLE uploads DROP COLUMN result",
+          "DELETE FROM effect_sql_migrations WHERE migration_id >= 4",
         ]) {
           database.run(statement);
         }
@@ -88,7 +89,7 @@ describe("folders", () => {
       assert.strictEqual(item.versions[0].sha256, versions[0].sha256);
       assert.isFalse(item.versions[0].folder);
       assert.strictEqual(body, "packed");
-      assert.isFalse(finished.versions[0].folder);
+      assert.isFalse(finished.item.versions[0].folder);
     }).pipe(Effect.provide(TestPlatform))
   );
 });
