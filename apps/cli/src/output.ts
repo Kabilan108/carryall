@@ -9,7 +9,9 @@ import { serverUrl } from "./server.ts";
 
 export const Json = GlobalFlag.Setting("json")({
   flag: Flag.Boolean("json").pipe(
-    Flag.withDescription("Print JSON"),
+    Flag.withDescription(
+      "Write JSON results to stdout and JSON errors to stderr"
+    ),
     Flag.withDefault(false)
   ),
 });

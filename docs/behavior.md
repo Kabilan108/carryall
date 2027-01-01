@@ -70,14 +70,15 @@ Bodies are streamed. Nothing holds a whole file in memory.
 
 ## Command line
 
-`carry put <path|url|-> [--as name] [--keep] [--name file]`, `get <item|alias|link> [--to path] [--version n] [--force]`, `find <words>`, `ls [--kept] [--from device]`, `keep`, `unkeep`, `rm [--version n]`, `status`. `--json` works on all of them.
+`carry --help` lists commands. `carry <command> --help` lists arguments and flags. `CARRYALL_URL` sets the server origin.
 
-- `CARRYALL_URL` names the server.
 - Runs marked by `AI_AGENT`, `CLAUDECODE`, `CODEX_THREAD_ID`, `T3CODE_THREAD_ID` or `CARRYALL_AGENT=1` upload as `agent`. Anything else is `you`.
-- `get` writes to a temporary file beside the target, checks the hash, then renames. It never replaces an existing file without `--force`.
-- An interrupted `put` of the same unchanged file continues where it stopped.
-- A folder is packed as `<name>.tar.zst`.
-- Results go to stdout, progress and errors to stderr. Failures exit non-zero, and with `--json` print one JSON error.
+- `put` prints the file name, size and file link. With `--as` it also prints the alias's latest link. Use `put --json` for the version number.
+- Repeating the same `put` can resume an unchanged file while the server still has the upload. Folders and stdin start over. A folder becomes `<name>.tar.zst`.
+- `get` checks the hash of a temporary file beside the target before saving it. It replaces an existing file only with `--force`.
+- `find` returns the newest matching version of each item. `ls --from` filters by the device that sent the latest version.
+- `rm` with an ID, alias or latest link deletes the entire item. A file link or `--version` selects one version. If several items or versions match, `rm` refuses to delete any of them.
+- Results go to stdout. Progress and errors go to stderr. Failures exit nonzero. With `--json`, the CLI suppresses progress and writes errors as `{"error":{"code":"…","message":"…"}}`.
 
 ## Not in this build
 
