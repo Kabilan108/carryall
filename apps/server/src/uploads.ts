@@ -329,7 +329,9 @@ const make = Effect.gen(function* make() {
       );
 
       writer.stop = Effect.suspend(() => {
-        outcome.ending = "displaced";
+        if (outcome.ending !== "oversize") {
+          outcome.ending = "displaced";
+        }
 
         return cancel;
       });

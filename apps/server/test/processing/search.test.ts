@@ -337,7 +337,7 @@ describe("search", { timeout: 60_000 }, () => {
     Effect.gen(function* test() {
       const { add, find, settled } = yield* start(yield* temporaryFolder);
       yield* add("relay one", "a.txt", "first");
-      yield* add("relay two", "b.txt", "first");
+      yield* settled(yield* add("relay two", "b.txt", "first"));
       yield* add("other", "c.txt", "first");
       yield* settled(yield* add("relay three", "relay.txt", "second"));
       yield* settled(yield* add("relay one", "again.txt", "third"));
