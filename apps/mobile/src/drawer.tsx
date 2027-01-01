@@ -213,11 +213,7 @@ const Sheet = ({
             </View>
           </View>
         </GestureDetector>
-        <ScrollView
-          nestedScrollEnabled
-          contentContainerStyle={styles.body}
-          style={styles.flex}
-        >
+        <View style={styles.flex}>
           <View
             key={version.number}
             style={[
@@ -230,8 +226,10 @@ const Sheet = ({
           >
             {renderPreview(entry)}
           </View>
-          <Details app={app} entry={entry} />
-        </ScrollView>
+          <ScrollView contentContainerStyle={styles.body} style={styles.flex}>
+            <Details app={app} entry={entry} />
+          </ScrollView>
+        </View>
         <Actions app={app} entry={entry} onAction={onAction} />
       </Animated.View>
     </View>
@@ -247,7 +245,7 @@ export const Drawer = (props: DrawerProps) => {
 };
 
 const styles = StyleSheet.create({
-  body: { gap: 16, paddingHorizontal: 16, paddingBottom: 18 },
+  body: { gap: 16, padding: 16, paddingBottom: 18 },
   close: {
     width: 48,
     height: 48,
@@ -272,7 +270,12 @@ const styles = StyleSheet.create({
   },
   info: { fontFamily: fonts.regular, fontSize: 14 },
   name: { fontFamily: fonts.bold, fontSize: 19, letterSpacing: -0.25 },
-  preview: { borderRadius: 14, overflow: "hidden" },
+  preview: {
+    borderRadius: 14,
+    marginHorizontal: 16,
+    maxHeight: "78%",
+    overflow: "hidden",
+  },
   shade: {
     ...StyleSheet.absoluteFill,
     backgroundColor: "rgba(0,0,0,0.60)",

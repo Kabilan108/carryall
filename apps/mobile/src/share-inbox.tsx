@@ -558,6 +558,7 @@ const TransferRow = ({
 
 export const ShareInbox = ({ app }: { readonly app: App }) => {
   const jobs = useJobs();
+  const showingDetails = useAtomValue(app.selected, (entry) => entry !== null);
   const [editing, setEditing] = useState<string | null>(null);
   const c = useTheme();
   const insets = useSafeAreaInsets();
@@ -588,7 +589,7 @@ export const ShareInbox = ({ app }: { readonly app: App }) => {
     );
   }
 
-  return jobs.length === 0 ? null : (
+  return showingDetails || jobs.length === 0 ? null : (
     <ScrollView
       style={[
         s.queue,
