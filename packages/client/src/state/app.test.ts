@@ -44,6 +44,7 @@ const fileItem = (id: string, fileName: string, daysAgo = 0): Item => {
         createdAt,
         expiresAt: createdAt + 14 * 86_400_000,
         fileName,
+        folder: false,
         from: "sietch",
         mediaType: "text/plain",
         number: 1,

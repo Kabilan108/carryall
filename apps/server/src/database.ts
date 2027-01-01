@@ -53,6 +53,12 @@ const createTables = Effect.gen(function* createTables() {
   yield* sql`INSERT INTO revision (value) VALUES (0)`;
 });
 
+const addFolders = Effect.gen(function* addFolders() {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE versions ADD COLUMN folder INTEGER NOT NULL DEFAULT 0`;
+  yield* sql`ALTER TABLE uploads ADD COLUMN folder INTEGER NOT NULL DEFAULT 0`;
+});
+
 const client = Layer.unwrap(
   Effect.gen(function* openDatabase() {
     const { data } = yield* Settings;
@@ -73,5 +79,6 @@ export const Database = SqliteMigrator.layer({
     "0001_create_tables": createTables,
     "0002_create_processing_tables": createProcessingTables,
     "0003_add_step_claims": addStepClaims,
+    "0004_add_folders": addFolders,
   }),
 }).pipe(Layer.provideMerge(client));

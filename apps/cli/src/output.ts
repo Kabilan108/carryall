@@ -47,7 +47,7 @@ export const describe = Effect.fnUntraced(function* describe(
     from: version.from,
     id: item.id,
     kept: item.kept,
-    kind: item.kind,
+    kind: version.folder ? ("folder" as const) : item.kind,
     latest: `${base}${newestPath(item)}`,
     link: `${base}${link}`,
     name: version.fileName,

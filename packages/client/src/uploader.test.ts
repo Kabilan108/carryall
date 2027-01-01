@@ -44,6 +44,7 @@ const item = new Item({
       createdAt: 0,
       expiresAt: null,
       fileName: "a.bin",
+      folder: false,
       from: "sietch",
       mediaType: "application/octet-stream",
       number: 1,

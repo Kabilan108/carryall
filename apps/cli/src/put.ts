@@ -92,7 +92,7 @@ const putLink = Effect.fn("putLink")(function* putLink(options: PutOptions) {
 const putFile = Effect.fn("putFile")(function* putFile(options: PutOptions) {
   const source = yield* openSource(options.source);
   const fileName = Option.getOrElse(options.name, () => source.fileName);
-  const { size } = source;
+  const { folder, size } = source;
 
   const target = Option.match(options.as, {
     onNone: () => NewItem.make({}),
@@ -102,6 +102,7 @@ const putFile = Effect.fn("putFile")(function* putFile(options: PutOptions) {
   const payload = {
     addedBy: yield* addedBy,
     fileName,
+    folder,
     kept: options.keep,
     kind: Option.isSome(options.name) ? "file" : source.kind,
     mediaType: Bun.file(fileName).type,
@@ -157,7 +158,9 @@ const putFile = Effect.fn("putFile")(function* putFile(options: PutOptions) {
   yield* saved.forget;
   const sha256 = yield* contents;
 
-  const version = newestFirst(item).find((one) => one.sha256 === sha256);
+  const version = newestFirst(item).find(
+    (one) => one.sha256 === sha256 && one.folder === folder
+  );
 
   return version === undefined
     ? yield* new HashMismatch({

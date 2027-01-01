@@ -40,6 +40,7 @@ export class Version extends Schema.Class<Version>("Version")({
   size: Schema.Int,
   fileName: Schema.String,
   mediaType: Schema.String,
+  folder: Schema.Boolean,
   from: Schema.String,
   addedBy: Sender,
   createdAt: EpochMillis,

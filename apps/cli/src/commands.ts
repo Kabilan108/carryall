@@ -44,9 +44,7 @@ const putCommand = Command.make(
       Flag.optional
     ),
     source: Argument.String("source").pipe(
-      Argument.withDescription(
-        "File, folder (.tar.zst), HTTP(S) URL or - for stdin"
-      ),
+      Argument.withDescription("File, folder, HTTP(S) URL or - for stdin"),
       Argument.withSchema(Schema.NonEmptyString)
     ),
   },
@@ -61,12 +59,18 @@ const getCommand = Command.make(
   "get",
   {
     force: Flag.Boolean("force").pipe(
-      Flag.withDescription("Replace an existing file"),
+      Flag.withDescription("Replace an existing file, but never a folder"),
+      Flag.withDefault(false)
+    ),
+    noExtract: Flag.Boolean("no-extract").pipe(
+      Flag.withDescription("Save a folder as a .tar.zst archive"),
       Flag.withDefault(false)
     ),
     reference,
     to: Flag.String("to").pipe(
-      Flag.withDescription("File or existing folder (default: current folder)"),
+      Flag.withDescription(
+        "New path or existing folder (default: current folder)"
+      ),
       Flag.optional
     ),
     version: versionNumber(
@@ -75,7 +79,9 @@ const getCommand = Command.make(
   },
   get
 ).pipe(
-  Command.withDescription("Download a file by ID, alias or Carryall link")
+  Command.withDescription(
+    "Download a file or folder by ID, alias or Carryall link"
+  )
 );
 
 const lineFor = (described: Description): string =>

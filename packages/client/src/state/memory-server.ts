@@ -22,6 +22,7 @@ import { newestVersion } from "../view/files.ts";
 interface Reserved {
   readonly addedBy: Sender;
   readonly fileName: string;
+  readonly folder?: boolean;
   readonly kept: boolean;
   readonly kind: ItemKind;
   readonly mediaType: string;
@@ -102,6 +103,7 @@ export class MemoryServer {
       createdAt: now,
       expiresAt: kept ? null : now + lifetime,
       fileName: details.fileName,
+      folder: details.folder === true,
       from: this.from,
       mediaType: details.mediaType,
       number,

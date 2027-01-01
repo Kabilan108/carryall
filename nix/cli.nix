@@ -3,6 +3,7 @@
   stdenvNoCC,
   callPackage,
   bun,
+  coreutils,
   zstd,
   gnutar,
   makeBinaryWrapper,
@@ -34,8 +35,9 @@ stdenvNoCC.mkDerivation {
   installPhase = ''
     runHook preInstall
     install -Dm755 carry $out/bin/carry
-    wrapProgram $out/bin/carry --suffix PATH : ${
+    wrapProgram $out/bin/carry --prefix PATH : ${
       lib.makeBinPath [
+        coreutils
         gnutar
         zstd
       ]

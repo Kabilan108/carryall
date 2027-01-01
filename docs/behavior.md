@@ -23,7 +23,8 @@ Bodies are streamed. Nothing holds a whole file in memory.
 - Target `NewItem` always makes a new item, even when the name or contents already exist.
 - Target `Alias` adds a version to the item with that alias, or makes the item and sets the alias.
 - Target `Item` adds a version to that item.
-- Adding contents identical to an item's newest version returns that item unchanged.
+- Adding contents identical to an item's newest version returns that item unchanged, unless one is a folder and the other a file.
+- A version says whether it is a folder. The uploader sets this, and nothing guesses it from the file name. One item can have file and folder versions. Archives from before this was recorded are files.
 - Version numbers start at 1 and are never reused within an item.
 - `kept: true` on an upload keeps the item. `kept: false` never un-keeps an existing item.
 - Aliases in `reservedAliases` are refused.
@@ -44,6 +45,7 @@ Bodies are streamed. Nothing holds a whole file in memory.
 - `/i/<item id>/latest` does the same for every item, with or without an alias.
 - Every download carries `X-Content-Type-Options: nosniff`, `Content-Security-Policy: sandbox; default-src 'none'; frame-ancestors 'none'` with only what inline images, media and PDFs need (audio and video also need `allow-same-origin` to play), and `Cross-Origin-Resource-Policy: same-origin`.
 - Images, audio, video, PDF and plain text may open inline, but never a type ending in `+xml`, such as SVG. Everything else is an attachment.
+- A folder downloads as its `.tar.zst` archive. Only `carry get` unpacks it.
 
 ## Who is calling
 
@@ -74,11 +76,15 @@ Bodies are streamed. Nothing holds a whole file in memory.
 
 - Runs marked by `AI_AGENT`, `CLAUDECODE`, `CODEX_THREAD_ID`, `T3CODE_THREAD_ID` or `CARRYALL_AGENT=1` upload as `agent`. Anything else is `you`.
 - `put` prints the file name, size and file link. With `--as` it also prints the alias's latest link. Use `put --json` for the version number.
-- Repeating the same `put` can resume an unchanged file while the server still has the upload. Folders and stdin start over. A folder becomes `<name>.tar.zst`.
+- Repeating the same `put` can resume an unchanged file while the server still has the upload. Folders and stdin start over. A folder is sent as `<name>.tar.zst` and recorded as a folder.
 - `get` checks the hash of a temporary file beside the target before saving it. It replaces an existing file only with `--force`.
+- `get` unpacks a folder, or saves the archive with `--no-extract`. The folder takes the file name without `.tar.zst`. `--to` names an existing folder to put it in, or a path that doesn't exist yet.
+- `get` never merges a folder into something that exists or replaces it, even with `--force`.
+- `get` checks the archive's hash, unpacks it in a temporary folder beside the target, then moves it into place. The archive must hold exactly one folder. Nothing in it can write outside the temporary folder. Symlinks come back as they were, including ones that point elsewhere. Permissions come back without setuid and setgid bits, less the umask. Owners don't.
+- When a link fits both a folder and a separately uploaded copy of its archive, `get` asks for an ID or `--version` instead of choosing.
 - `find` returns the newest matching version of each item. `ls --from` filters by the device that sent the latest version.
 - `rm` with an ID, alias or latest link deletes the entire item. A file link or `--version` selects one version. If several items or versions match, `rm` refuses to delete any of them.
-- Results go to stdout. Progress and errors go to stderr. Failures exit nonzero. With `--json`, the CLI suppresses progress and writes errors as `{"error":{"code":"…","message":"…"}}`.
+- Results go to stdout. Progress and errors go to stderr. Failures exit nonzero. In JSON, `kind` is `folder` for a folder version, and `get` adds the saved `path`. With `--json`, the CLI suppresses progress and writes errors as `{"error":{"code":"…","message":"…"}}`.
 
 ## Not in this build
 
