@@ -1,4 +1,12 @@
-import { Clock, Console, Effect, FileSystem, Schema, Stream } from "effect";
+import {
+  Clock,
+  Console,
+  Effect,
+  FileSystem,
+  Path,
+  Schema,
+  Stream,
+} from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import { ChildProcess } from "effect/process";
 
@@ -7,6 +15,7 @@ import {
   folder,
   loopback,
   runDev,
+  tryLock,
 } from "../../server/dev/main.ts";
 import { Emulator } from "./dev.ts";
 
@@ -90,7 +99,27 @@ export const summarize = (graphics: string, memory: string) => {
 
   return {
     frames: frames(graphics),
-    android: { total, janky, percent },
+    android: {
+      total,
+      janky,
+      percent,
+      p50Ms: metric(
+        graphics,
+        /^\s*50th percentile:[ \t]*(?<value>\d+)[ \t]*ms\s*$/mu
+      ),
+      p90Ms: metric(
+        graphics,
+        /^\s*90th percentile:[ \t]*(?<value>\d+)[ \t]*ms\s*$/mu
+      ),
+      p95Ms: metric(
+        graphics,
+        /^\s*95th percentile:[ \t]*(?<value>\d+)[ \t]*ms\s*$/mu
+      ),
+      p99Ms: metric(
+        graphics,
+        /^\s*99th percentile:[ \t]*(?<value>\d+)[ \t]*ms\s*$/mu
+      ),
+    },
     memory: {
       pssKiB: metric(memory, /\bTOTAL PSS:[^\S\r\n]*(?<value>\d+)(?:\s|$)/u),
       rssKiB: metric(memory, /\bTOTAL RSS:[^\S\r\n]*(?<value>\d+)(?:\s|$)/u),
@@ -98,11 +127,13 @@ export const summarize = (graphics: string, memory: string) => {
   };
 };
 
+const Pid = Schema.Int.check(Schema.isGreaterThan(0));
+
 const Android = Schema.fromJsonString(
   Schema.Struct({
     serial: Emulator,
     api: Schema.String,
-    pid: Schema.Int,
+    pid: Pid,
   })
 );
 
@@ -111,49 +142,68 @@ const Server = Schema.fromJsonString(
     serverPort: Schema.Int.check(
       Schema.isBetween({ minimum: 1024, maximum: 65_535 })
     ),
-    pid: Schema.Int,
+    pid: Pid,
   })
 );
 
-export const session = Effect.fnUntraced(function* session(
-  directory: string,
-  serial: string
-) {
-  const fs = yield* FileSystem.FileSystem;
+const sessionMessage =
+  "Start dev:android --emulator with this checkout and the matching emulator serial.";
 
-  const android = yield* Schema.decodeEffect(Android)(
-    yield* fs.readFileString(`${directory}/android.json`)
-  );
+export const session = Effect.fnUntraced(
+  function* session(directory: string, serial: string) {
+    const fs = yield* FileSystem.FileSystem;
 
-  const server = yield* Schema.decodeEffect(Server)(
-    yield* fs.readFileString(`${directory}/running.json`)
-  );
+    for (const name of [
+      "android.json",
+      "running.json",
+      "android.lock",
+      "server.lock",
+    ]) {
+      const file = `${directory}/${name}`;
 
-  if (
-    (yield* fs.realPath(directory)) !== directory ||
-    android.serial !== serial ||
-    android.api !== `http://${loopback}:${server.serverPort}` ||
-    !(yield* fs.exists(`/proc/${android.pid}`)) ||
-    !(yield* fs.exists(`/proc/${server.pid}`))
-  ) {
-    return yield* new CannotStart({
-      message: "Check the emulator and this checkout's dev:android session.",
-    });
-  }
+      if ((yield* fs.realPath(file)) !== file) {
+        return yield* new CannotStart({ message: sessionMessage });
+      }
+    }
 
-  return android;
-});
+    const android = yield* Schema.decodeEffect(Android)(
+      yield* fs.readFileString(`${directory}/android.json`)
+    );
 
-export const devPid = (text: string) => {
+    const server = yield* Schema.decodeEffect(Server)(
+      yield* fs.readFileString(`${directory}/running.json`)
+    );
+
+    if (
+      android.serial !== serial ||
+      android.api !== `http://${loopback}:${server.serverPort}` ||
+      !(yield* fs.exists(`/proc/${android.pid}`)) ||
+      !(yield* fs.exists(`/proc/${server.pid}`)) ||
+      (yield* tryLock(`${directory}/android.lock`)) ||
+      (yield* tryLock(`${directory}/server.lock`))
+    ) {
+      return yield* new CannotStart({ message: sessionMessage });
+    }
+
+    return android;
+  },
+  Effect.scoped,
+  Effect.mapError(
+    (cause) => new CannotStart({ cause, message: sessionMessage })
+  )
+);
+
+const devPid = (text: string, service: "gfxinfo" | "meminfo") => {
   const headers = [
     ...text.matchAll(
-      /(?:Graphics info for|MEMINFO in) pid (?<pid>\d+) \[(?<name>[^\]]+)\]/gu
+      /(?<kind>Graphics info for|MEMINFO in) pid (?<pid>[1-9]\d*) \[(?<name>[^\]]+)\]/gu
     ),
   ];
 
   const app = headers[0]?.groups;
+  const kind = service === "gfxinfo" ? "Graphics info for" : "MEMINFO in";
 
-  return headers.length === 1 && app?.name === packageName
+  return headers.length === 1 && app?.name === packageName && app.kind === kind
     ? app.pid
     : undefined;
 };
@@ -178,15 +228,15 @@ const dump = Effect.fnUntraced(
       Stream.runCollect
     )).join("");
 
-    yield* fs.writeFileString(`${directory}/${service}.txt`, text);
-
-    const pid = devPid(text);
+    const pid = devPid(text, service);
 
     if ((yield* child.exitCode) !== 0 || pid === undefined) {
       return yield* new CannotStart({
-        message: `Check ${service}.txt and the running Carryall Dev process.`,
+        message: `Failed to collect ${service}. Check the running Carryall Dev process.`,
       });
     }
+
+    yield* fs.writeFileString(`${directory}/${service}.txt`, text);
 
     return pid;
   },
@@ -194,12 +244,26 @@ const dump = Effect.fnUntraced(
   Effect.timeout("15 seconds")
 );
 
-const analyze = Effect.fnUntraced(function* analyze(directory: string) {
+export const analyze = Effect.fnUntraced(function* analyze(directory: string) {
   const fs = yield* FileSystem.FileSystem;
   const graphics = yield* fs.readFileString(`${directory}/gfxinfo.txt`);
   const memory = yield* fs.readFileString(`${directory}/meminfo.txt`);
 
-  return JSON.stringify(summarize(graphics, memory), null, 2);
+  const appPid = devPid(graphics, "gfxinfo");
+
+  if (appPid === undefined || devPid(memory, "meminfo") !== appPid) {
+    return yield* new CannotStart({
+      message: "Both dumps must identify the same Carryall Dev process.",
+    });
+  }
+
+  if ((graphics.match(/---PROFILEDATA---/gu)?.length ?? 0) % 2 !== 0) {
+    return yield* new CannotStart({
+      message: "Incomplete gfxinfo frame block. Repeat the capture.",
+    });
+  }
+
+  return JSON.stringify({ appPid, ...summarize(graphics, memory) }, null, 2);
 });
 
 const emulator = Flag.String("emulator").pipe(Flag.withSchema(Emulator));
@@ -213,36 +277,42 @@ const collect = (action: "reset" | "capture") =>
       const android = yield* session(folder, serial);
       const at = yield* Clock.currentTimeMillis;
 
+      const path = yield* Path.Path;
+      const staging = yield* fs.makeTempDirectoryScoped({ directory: folder });
+
       const directory = yield* fs.makeTempDirectory({
-        directory: folder,
+        directory: staging,
         prefix: `${action}-${at}-`,
       });
 
-      yield* Console.log(directory);
-      yield* fs.writeFileString(
-        `${directory}/session.json`,
-        JSON.stringify({ ...android, packageName, at })
+      const appPid = yield* dump(
+        directory,
+        serial,
+        "gfxinfo",
+        action === "reset" ? "reset" : "framestats"
       );
 
-      if (action === "reset") {
-        yield* dump(directory, serial, "gfxinfo", "reset");
+      let summary: string | undefined;
 
-        return yield* Effect.void;
+      if (action === "capture") {
+        yield* dump(directory, serial, "meminfo");
+        summary = yield* analyze(directory);
+        yield* fs.writeFileString(`${directory}/summary.json`, summary);
       }
 
-      const pid = yield* dump(directory, serial, "gfxinfo", "framestats");
+      yield* fs.writeFileString(
+        `${directory}/session.json`,
+        JSON.stringify({ ...android, packageName, at, appPid })
+      );
 
-      if ((yield* dump(directory, serial, "meminfo")) !== pid) {
-        return yield* new CannotStart({
-          message: "Process changed during capture. Repeat the drill.",
-        });
+      const published = path.join(folder, path.basename(directory));
+      yield* fs.rename(directory, published);
+      yield* Console.log(published);
+
+      if (summary !== undefined) {
+        yield* Console.log(summary);
       }
-
-      const summary = yield* analyze(directory);
-      yield* fs.writeFileString(`${directory}/summary.json`, summary);
-
-      return yield* Console.log(summary);
-    })
+    }, Effect.scoped)
   );
 
 const performance = Command.make("performance").pipe(

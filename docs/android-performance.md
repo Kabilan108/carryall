@@ -9,7 +9,7 @@ direnv exec "$PWD" bun run dev:android --emulator emulator-5554
 
 The generator takes the checkout's server lock and refuses an existing `.data/server`. It uses the upload service locally and publishes the finished directory in one rename. It never connects to a server. For another fresh run, use a new disposable worktree or move your own fixture directory aside after stopping both launchers.
 
-Expect 1,000 separately named items, 12 minutes apart going back over eight days, with every fifth item kept. The grid cycles through development photos, screenshots, PDFs, tables, Markdown, audio and video. The same bytes recur under different names, so this exercises list virtualization and cache reuse. A gallery of unique photos would put more pressure on the image cache. Dates shift with the run and device time zone. Wait for the checkout's thumbnail jobs to finish before comparing builds.
+Expect 1,000 separately named items, 12 minutes apart going back over eight days, with every fifth item kept. The grid cycles through development photos, screenshots, PDFs, tables, Markdown, audio and video. The server stores repeated bytes once and generates each thumbnail once per hash. The client sees distinct URLs for each item. Thumbnail paths contain the item ID, and full images and text snippets use paths that include the numbered filename. Repeated contents therefore still exercise separate client cache entries. Dates shift with the run and device time zone. Wait for the checkout's thumbnail jobs to finish before comparing builds.
 
 Install only the printed Carryall Dev APK. In T3, use `device_list` and `device_open` with the matching host and device IDs. Use the returned bound `agent-device` command for app opens, the printed development link, gestures and any recording. Open the app before taking a snapshot or sending input. A human can do the same steps in the Device panel. Verify the loopback API matches this checkout's `.data/running.json` server port and the newest tile is `0000-PXL_142210.jpg`. Stop if either differs. Never use the installed service or a release APK.
 
@@ -29,16 +29,18 @@ Start at the top of Recent with the drawer closed. After reset, swipe up along t
 direnv exec "$PWD" bun "$perf" capture --emulator "$serial"
 ```
 
-Both commands check this checkout's launcher processes, loopback port and emulator serial. They run only package-specific `dumpsys` diagnostics for `dev.kabilan.carryall.dev`. Reset clears graphics counters. Each command prints a fresh directory under `.data` with session metadata and raw `gfxinfo.txt`. Capture adds `meminfo.txt` and `summary.json`. Check the app PID in both graphics dumps and discard the pair if the app restarted. The PID in `session.json` belongs to the host launcher and `at` is host Unix time in milliseconds.
+Both commands check this checkout's launcher processes and locks, loopback port and emulator serial. They run only package-specific `dumpsys` diagnostics for `dev.kabilan.carryall.dev`. Reset clears graphics counters. Each command publishes a directory under `.data` only on success. Both save `session.json` and raw `gfxinfo.txt`. Capture adds `meminfo.txt` and `summary.json`. Compare `appPid` in the two session files and discard the pair if it changed. The separate `pid` belongs to the host launcher and `at` is host Unix time in milliseconds.
 
-Recompute a capture offline with its printed directory.
+Recompute a capture offline with its printed directory. The two dumps must identify the same Carryall Dev process. An unclosed frame block invalidates the capture.
 
 ```sh
 direnv exec "$PWD" bun "$perf" analyze .data/capture-REPLACE-ME
 ```
 
-- `frames.count` counts rows across complete `PROFILEDATA` blocks where Flags is zero and both timestamps are positive, increasing and below the signed 64-bit maximum. Other rows in those blocks count as `skipped`. Durations are (FrameCompleted minus IntendedVsync) in nanoseconds divided by 1,000,000. For p50, p95 and p99, sort milliseconds ascending and take one-based rank `ceil(count × p / 100)`. Empty samples give null percentiles. Android retains only recent rows per window.
-- `android.percent` is 100 times Android's non-legacy Janky frames divided by Total frames rendered since reset. These counters can cover more frames than the retained rows. Missing values, a zero denominator or jank above total give null.
+For comparisons, repeat the reset, gesture and capture at least three times per build under the same conditions. Alternate builds and report the number of valid trials, median and minimum to maximum for each metric. Keep each trial's raw paths, frame count and any reason for excluding it. A single run describes only that observation.
+
+- For the full drill, use Android's `android.p50Ms`, `p90Ms`, `p95Ms` and `p99Ms` in milliseconds since reset. Missing fields give null. `android.percent` is 100 times Android's non-legacy Janky frames divided by Total frames rendered since reset. Missing counts, a zero denominator or jank above total give null.
+- For recent frames, Android retains about 120 rows per window. Three swipes can overwrite the first part of the drill. `frames.count` counts rows across complete `PROFILEDATA` blocks where Flags is zero and both timestamps are positive, increasing and below the signed 64-bit maximum. Other rows in those blocks count as `skipped`. Durations are (FrameCompleted minus IntendedVsync) in nanoseconds divided by 1,000,000. For p50, p95 and p99, sort milliseconds ascending and take one-based rank `ceil(count × p / 100)`. Empty samples give null percentiles. Below 20 samples p95 selects the maximum. Below 100 samples p99 selects the maximum. At 100 samples p99 selects rank 99.
 - Each capture samples process memory once. `pssKiB` is TOTAL PSS, which divides shared pages among processes. `rssKiB` is TOTAL RSS, which counts shared pages in full. Both use KiB. Missing fields are null. Keep overlapping snapshots separate.
 
 ## Other drills

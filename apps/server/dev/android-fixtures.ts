@@ -21,7 +21,6 @@ const media = new Set([
   "video/mp4",
   "application/pdf",
   "text/csv",
-  "text/markdown",
 ]);
 
 const gallery = Effect.fnUntraced(function* gallery(data: string) {
@@ -30,7 +29,8 @@ const gallery = Effect.fnUntraced(function* gallery(data: string) {
   const files = (yield* samples)
     .toReversed()
     .flatMap(({ contents, addedBy, device }) =>
-      "bytes" in contents && media.has(contents.mediaType)
+      "bytes" in contents &&
+      (media.has(contents.mediaType) || contents.fileName.endsWith(".md"))
         ? [{ ...contents, addedBy, device }]
         : []
     );

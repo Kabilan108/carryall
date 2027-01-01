@@ -31,6 +31,7 @@ it.effect(
       assert.strictEqual(items.at(-1)?.updatedAt, now - 999 * 720_000);
       assert.strictEqual(items.filter((item) => item.kept).length, 200);
       assert.strictEqual(new Set(items.map((item) => item.name)).size, 1000);
+      assert.isTrue(items.some(({ name }) => name.endsWith("-relay-box.md")));
       assert.includeMembers(
         [...new Set(items.map((item) => item.versions[0].mediaType))],
         [
