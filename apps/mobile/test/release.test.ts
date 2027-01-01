@@ -1,10 +1,18 @@
 import { assert, describe, it } from "@effect/vitest";
-import { Effect, Schema } from "effect";
+import { ConfigProvider, Effect, Schema } from "effect";
+import { ChildProcess } from "effect/process";
 
 import { tryLock } from "../../server/dev/main.ts";
 import { temporaryFolder, TestPlatform } from "../../server/test/harness.ts";
 import { appConfig, Release } from "../app.config.ts";
-import { lockAndroid, matchesApk } from "../scripts/release.ts";
+import {
+  buildEnvironment,
+  checkedOutput,
+  lockAndroid,
+  matchesApk,
+  matchesManifest,
+  matchesOrigin,
+} from "../scripts/release.ts";
 
 const preview = {
   APP_VARIANT: "preview",
@@ -19,6 +27,16 @@ const production = {
 } as const;
 
 const valid = Schema.is(Release);
+
+const overrides = {
+  __EXPO_EAGER_BUNDLE_OPTIONS: "stale",
+  EXPO_METRO_CACHE_RESTORE_DIR: "/shared/metro",
+  EXPO_NO_CLIENT_ENV_VARS: "1",
+  EXPO_PUBLIC_OTHER: "unrelated",
+  GRADLE_OPTS: "-Dunexpected=true",
+  ORG_GRADLE_PROJECT_reactNativeArchitectures: "other",
+  NODE_OPTIONS: "--inspect",
+};
 
 describe("Android releases", () => {
   it("keeps the three installations separate", () => {
@@ -108,11 +126,156 @@ describe("Android releases", () => {
     }
   });
 
+  it("rejects noncanonical hosts, malformed labels and production loopback", () => {
+    for (const url of [
+      "https://localhost",
+      "https://service.localhost:8080",
+      "https://127.0.0.1",
+      "https://127.30.0.2:9401",
+      "https://0.0.0.0",
+      "https://0177.0.0.1",
+      "https://2130706433",
+      "https://foo..example",
+      "https://-bad.example",
+      "https://bad-.example",
+      "https://bad.example.",
+      "https://bad.example:0",
+      "https://bad.example:443",
+      "https://BAD.example",
+      "https://bad.example:99999",
+      "https://user@bad.example",
+      `https://${"a".repeat(64)}.example`,
+      `https://${"abc.".repeat(64)}example`,
+    ]) {
+      assert.isFalse(
+        valid({ ...production, EXPO_PUBLIC_CARRYALL_URL: url }),
+        url
+      );
+    }
+
+    for (const url of [
+      "http://100.100.010.1:8401",
+      "http://127.0.0.1:80",
+      "https://localhost:443",
+      "http://100.100.0.999:8401",
+    ]) {
+      assert.isFalse(valid({ ...preview, EXPO_PUBLIC_CARRYALL_URL: url }), url);
+    }
+
+    assert.isTrue(
+      valid({
+        ...production,
+        EXPO_PUBLIC_CARRYALL_URL: "https://my-server.example.test:9443",
+      })
+    );
+  });
+
+  it.effect(
+    "isolates Expo, Metro and Gradle from the caller's build options",
+    () =>
+      Effect.gen(function* test() {
+        const first = yield* buildEnvironment(preview);
+        const second = yield* buildEnvironment(preview);
+
+        assert.notStrictEqual(first.TMPDIR, second.TMPDIR);
+        assert.strictEqual(
+          first.EXPO_METRO_CACHE_OUTPUT_DIR,
+          `${first.TMPDIR}/metro-cache`
+        );
+        assert.strictEqual(first.EXPO_NO_DOTENV, "1");
+        assert.strictEqual(
+          first.EXPO_PUBLIC_CARRYALL_URL,
+          preview.EXPO_PUBLIC_CARRYALL_URL
+        );
+
+        for (const key of Object.keys(overrides)) {
+          assert.notProperty(first, key);
+        }
+      }).pipe(
+        Effect.provide([
+          TestPlatform,
+          ConfigProvider.layer(
+            ConfigProvider.fromEnv({
+              env: {
+                HOME: "/home/test",
+                JAVA_HOME: "/jdk",
+                ANDROID_HOME: "/sdk",
+                PATH: "/bin",
+                EXPO_METRO_CACHE_OUTPUT_DIR: "/shared/metro",
+                EXPO_PUBLIC_CARRYALL_URL: "http://127.0.0.1:940",
+                ...overrides,
+              },
+            })
+          ),
+        ])
+      )
+  );
+
+  it.live("refuses partial output when an inspection tool fails", () =>
+    Effect.gen(function* test() {
+      const command = ChildProcess.make("sh", ["-c", "echo partial; exit 3"]);
+      const failure = yield* Effect.flip(checkedOutput(command));
+      assert.match(failure.message, /exited with code 3/u);
+    }).pipe(Effect.provide(TestPlatform))
+  );
+
+  it("checks the merged application policy and main activity scheme", () => {
+    const manifest = `      A: android:usesCleartextTraffic(0x010104ec)=(type 0x12)0xffffffff
+      E: activity (line=101)
+        A: android:name(0x01010003)="dev.kabilan.carryall.preview.MainActivity"
+        E: intent-filter (line=113)
+          E: action (line=114)
+            A: android:name(0x01010003)="android.intent.action.VIEW"
+          E: data (line=119)
+            A: android:scheme(0x01010027)="carryall-preview"`;
+
+    assert.isTrue(matchesManifest(manifest, preview));
+    assert.isFalse(
+      matchesManifest(manifest.replace("carryall-preview", "carryall"), preview)
+    );
+    assert.isFalse(
+      matchesManifest(manifest.replace("0xffffffff", "0x0"), preview)
+    );
+    assert.isFalse(
+      matchesManifest(
+        manifest.replace("MainActivity", "OtherActivity"),
+        preview
+      )
+    );
+
+    const prod = manifest.replace(".preview", "").replace("-preview", "");
+    assert.isFalse(matchesManifest(prod, production));
+    assert.isTrue(
+      matchesManifest(prod.replace("0xffffffff", "0x0"), production)
+    );
+  });
+
+  it("matches an entire Hermes string entry, including the port", () => {
+    const line = "s4716[ASCII, 353281..353301]: http://127.0.0.1:9401";
+    assert.isTrue(matchesOrigin(line, preview.EXPO_PUBLIC_CARRYALL_URL));
+    assert.isFalse(matchesOrigin(line, "http://127.0.0.1:940"));
+    assert.isFalse(
+      matchesOrigin(`${line}/api`, preview.EXPO_PUBLIC_CARRYALL_URL)
+    );
+    assert.isFalse(
+      matchesOrigin(
+        "source: http://127.0.0.1:9401",
+        preview.EXPO_PUBLIC_CARRYALL_URL
+      )
+    );
+  });
+
   it("checks the built APK against the requested release", () => {
     const badging = `package: name='dev.kabilan.carryall.preview' versionCode='1' versionName='0.1.1' platformBuildVersionCode='37'
+application-label:'Carryall Preview'
 native-code: 'x86_64'`;
 
     assert.isTrue(matchesApk(badging, preview, ["x86_64"]));
+    assert.isFalse(
+      matchesApk(badging.replace("Carryall Preview", "Carryall"), preview, [
+        "x86_64",
+      ])
+    );
     assert.isFalse(matchesApk(badging, production, ["x86_64"]));
     assert.isFalse(
       matchesApk(badging, { ...preview, ANDROID_VERSION_CODE: "2" }, ["x86_64"])

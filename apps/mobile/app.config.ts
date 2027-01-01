@@ -23,7 +23,17 @@ const identity = {
 
 const origin = Schema.String.check(
   Schema.isPattern(/^https?:\/\/[a-zA-Z0-9.-]+(?::[1-9]\d*)?$/u),
-  Schema.makeFilter((value) => URL.canParse(value))
+  Schema.makeFilter((value) => {
+    const url = URL.parse(value);
+
+    return (
+      url?.origin === value &&
+      url.hostname.length <= 253 &&
+      url.hostname
+        .split(".")
+        .every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(label))
+    );
+  })
 );
 
 const code = Schema.String.check(
@@ -44,7 +54,15 @@ export const Release = Schema.Union([
   Schema.Struct({
     APP_VARIANT: Schema.Literal("production"),
     ANDROID_VERSION_CODE: code,
-    EXPO_PUBLIC_CARRYALL_URL: origin.check(Schema.isPattern(/^https:/u)),
+    EXPO_PUBLIC_CARRYALL_URL: origin.check(
+      Schema.isPattern(/^https:/u),
+      Schema.makeFilter(
+        (value) =>
+          !/(?:^127\.\d+\.\d+\.\d+$|^0\.0\.0\.0$|(?:^|\.)localhost$)/u.test(
+            URL.parse(value)?.hostname ?? ""
+          )
+      )
+    ),
   }),
 ]);
 
@@ -54,7 +72,7 @@ const Development = Schema.Struct({
 
 export const appConfig = (
   build: typeof Development.Type | typeof Release.Type
-): ExpoConfig => {
+) => {
   const variant = build.APP_VARIANT;
   const app = identity[variant];
 
@@ -111,7 +129,7 @@ export const appConfig = (
       "expo-image",
       "expo-document-picker",
     ],
-  };
+  } satisfies ExpoConfig;
 };
 
 const config = () =>
