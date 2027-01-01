@@ -1,6 +1,6 @@
 import type { Item, ItemId, Status, Version } from "@carryall/contracts/domain";
 import { filePath } from "@carryall/contracts/routes";
-import { Effect } from "effect";
+import { Effect, Schedule } from "effect";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { AsyncResult, Atom } from "effect/reactivity";
 
@@ -44,6 +44,8 @@ export interface Opening {
 const nothingSelected: Selection = { id: null, version: null };
 
 const textPreviewBytes = 200_000;
+
+const searchedTextBytes = 5_000_000;
 
 const firstLinesBytes = 2048;
 
@@ -243,7 +245,7 @@ export const createApp = (platform: Platform) => {
       const { system } = yield* Carryall;
 
       return yield* system.status();
-    })
+    }).pipe(Effect.retry(Schedule.spaced("5 seconds")))
   );
 
   const device = Atom.make((get) =>
@@ -279,6 +281,7 @@ export const createApp = (platform: Platform) => {
   };
 
   const textPreview = startOf(textPreviewBytes);
+  const searchedText = startOf(searchedTextBytes);
   const firstLines = startOf(firstLinesBytes);
 
   return {
@@ -299,6 +302,7 @@ export const createApp = (platform: Platform) => {
     origin,
     place,
     query: setQuery,
+    searchedText,
     selected,
     selection,
     textPreview,

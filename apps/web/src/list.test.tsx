@@ -29,6 +29,7 @@ import { AppContext } from "./hooks.ts";
 import { Days, Waiting } from "./list.tsx";
 import { Phone, SearchScreen } from "./phone.tsx";
 import { Cropped } from "./picture.tsx";
+import { home } from "./route.ts";
 import { Sheet } from "./sheet.tsx";
 import { Viewer } from "./viewer.tsx";
 
@@ -244,7 +245,7 @@ describe("uploads", () => {
       false,
       "x",
     ],
-    ["Kept on a phone", <Phone key="phone" />, true, ""],
+    ["Kept on a phone", <Phone base={home} key="phone" />, true, ""],
     ["search on a phone", <SearchScreen key="s" onAdd={ignore} />, false, "x"],
   ])("stay visible in %s", (_, screen, kept, query) => {
     const markup = render(screen, (registry) => {

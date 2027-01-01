@@ -17,7 +17,13 @@ import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
 import type { LucideIcon } from "lucide-react";
 import { Copy, LayoutGrid, List, Plus, X } from "lucide-react";
 import type { ReactNode } from "react";
-import { Fragment, useEffect, useEffectEvent, useRef } from "react";
+import {
+  Fragment,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+} from "react";
 
 import { Uploads, useFilePicker } from "./adding.tsx";
 import {
@@ -38,7 +44,7 @@ import {
 } from "./details.tsx";
 import { DeviceName, MachineTabs, SenderToggles } from "./filters.tsx";
 import type { Layout, ListStyle } from "./hooks.ts";
-import { useApp, useListStyle } from "./hooks.ts";
+import { useApp, useEscape, useListStyle } from "./hooks.ts";
 import { Days, Placeholder, Trouble, Waiting } from "./list.tsx";
 import { Player } from "./media.tsx";
 import { MatchPicture, Picture } from "./picture.tsx";
@@ -303,7 +309,8 @@ export const Desktop = ({
   const drawer = layout === "narrow";
 
   const [listStyle, setListStyle] = useListStyle();
-  const open = selected !== null || route.id !== null;
+  const showsItem = route.id !== null && route.screen !== "view";
+  const open = selected !== null || showsItem;
 
   useEffect(() => {
     scroller.current
@@ -329,28 +336,17 @@ export const Desktop = ({
     go({ id }, route.id === null ? "push" : "replace");
   };
 
-  const closeOnEscape = useEffectEvent(({ key }: KeyboardEvent) => {
-    if (
-      key === "Escape" &&
-      open &&
-      !drawer &&
-      document.querySelector("dialog[open]") === null
-    ) {
-      deselect();
-    }
+  useEscape(open && !drawer, deselect);
+
+  const leaveItem = useEffectEvent(() => {
+    clearSelection({ id: null, version: null });
   });
 
-  useEffect(() => {
-    const listen = (event: KeyboardEvent) => {
-      closeOnEscape(event);
-    };
-
-    document.addEventListener("keydown", listen);
-
-    return () => {
-      document.removeEventListener("keydown", listen);
-    };
-  }, []);
+  useLayoutEffect(() => {
+    if (route.id === null) {
+      leaveItem();
+    }
+  }, [route.id]);
 
   const changeQuery = (text: string) => {
     setQuery(text);
@@ -455,7 +451,7 @@ export const Desktop = ({
           {side}
         </aside>
       )}
-      {drawer && route.id !== null && (
+      {drawer && showsItem && (
         <Modal
           className={`mr-0 ml-auto h-dvh max-h-none w-[368px] max-w-none ${sideBox}`}
           label="Selected file"

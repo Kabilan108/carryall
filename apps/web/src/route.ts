@@ -3,7 +3,7 @@ import { targetOf } from "@carryall/client/view/listing";
 import { ItemId } from "@carryall/contracts/domain";
 import { itemPath } from "@carryall/contracts/routes";
 import { Option, Schema } from "effect";
-import { useSyncExternalStore } from "react";
+import { useState, useSyncExternalStore } from "react";
 
 const Saved = Schema.Struct({
   page: Schema.NullOr(Schema.Int),
@@ -24,7 +24,12 @@ export interface Route {
   readonly target: Target | null;
 }
 
-const home: Route = { id: null, page: null, screen: "list", target: null };
+export const home: Route = {
+  id: null,
+  page: null,
+  screen: "list",
+  target: null,
+};
 
 const readEntry = Schema.decodeUnknownOption(Saved);
 
@@ -74,6 +79,19 @@ const snapshot = (): Route => {
 
 export const useRoute = (): Route =>
   useSyncExternalStore(subscribe, snapshot, () => home);
+
+export const useRouteBelowViewer = (): Route => {
+  const route = useRoute();
+  const [below, setBelow] = useState(route);
+
+  if (route.screen !== "view" && route !== below) {
+    setBelow(route);
+
+    return route;
+  }
+
+  return below;
+};
 
 export const go = (
   change: Partial<Route>,

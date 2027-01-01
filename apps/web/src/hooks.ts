@@ -100,6 +100,30 @@ export const useAfter = (
   );
 };
 
+export const useEscape = (active: boolean, run: () => void): void => {
+  const press = useEffectEvent(({ key }: KeyboardEvent) => {
+    if (
+      active &&
+      key === "Escape" &&
+      document.querySelector("dialog[open]") === null
+    ) {
+      run();
+    }
+  });
+
+  useEffect(() => {
+    const listen = (event: KeyboardEvent) => {
+      press(event);
+    };
+
+    document.addEventListener("keydown", listen);
+
+    return () => {
+      document.removeEventListener("keydown", listen);
+    };
+  }, []);
+};
+
 export const useSize = (): readonly [
   RefObject<HTMLSpanElement | null>,
   Size | null,

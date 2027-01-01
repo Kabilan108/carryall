@@ -24,7 +24,7 @@ import {
   useTimeAgo,
 } from "./details.tsx";
 import { DeviceName } from "./filters.tsx";
-import { useAfter, useApp } from "./hooks.ts";
+import { useAfter, useApp, useEscape } from "./hooks.ts";
 import { Player } from "./media.tsx";
 import { Picture } from "./picture.tsx";
 import { viewEntry } from "./route.ts";
@@ -475,31 +475,38 @@ export const Drawer = ({
   readonly peeks: boolean;
 }): ReactNode => {
   const content = useRef<HTMLDivElement>(null);
-  const [leaving, setLeaving] = useState(false);
+  const sheet = useRef<HTMLElement>(null);
+  const shown = entry?.item.id ?? null;
+  const [left, setLeft] = useState<{ readonly id: ItemId | null } | null>(null);
+  const leaving = left !== null && left.id === shown;
 
   const leave = () => {
-    setLeaving(true);
+    setLeft({ id: shown });
   };
 
   useAfter(leaveMillis, leaving, onDismiss);
 
   const close = peeks && entry !== null ? onClose : leave;
 
-  const { by, handlers } = usePull(
-    content,
-    entry?.item.id ?? null,
-    (distance, speed) => {
-      if (open) {
-        if (distance > 90 || (distance > 0 && speed > flick)) {
-          close();
-        }
-      } else if (distance < -50 || (distance < 0 && speed < -flick)) {
-        onOpen();
-      } else if (distance > 30) {
-        leave();
-      }
+  useEscape(!leaving, open ? close : leave);
+
+  useEffect(() => {
+    if (open) {
+      sheet.current?.focus({ preventScroll: true });
     }
-  );
+  }, [open]);
+
+  const { by, handlers } = usePull(content, shown, (distance, speed) => {
+    if (open) {
+      if (distance > 90 || (distance > 0 && speed > flick)) {
+        close();
+      }
+    } else if (distance < -50 || (distance < 0 && speed < -flick)) {
+      onOpen();
+    } else if (distance > 30) {
+      leave();
+    }
+  });
 
   return (
     <>
@@ -515,12 +522,9 @@ export const Drawer = ({
       <section
         {...handlers}
         aria-label="Selected file"
-        className={`bg-panel absolute inset-x-0 bottom-0 flex max-h-[calc(100dvh-48px)] flex-col rounded-t-[18px] border-t border-[#3b3f44] select-none starting:translate-y-full ${open ? "z-20" : "z-4"} ${by === null ? "transition-[translate] duration-200 ease-out motion-reduce:transition-none" : ""} ${placeOf(open, leaving)}`}
-        onKeyDown={({ key }) => {
-          if (key === "Escape") {
-            (open ? close : leave)();
-          }
-        }}
+        tabIndex={-1}
+        className={`bg-panel absolute inset-x-0 bottom-0 flex max-h-[calc(100dvh-48px)] flex-col rounded-t-[18px] border-t border-[#3b3f44] outline-none select-none starting:translate-y-full ${open ? "z-20" : "z-4"} ${by === null ? "transition-[translate] duration-200 ease-out motion-reduce:transition-none" : ""} ${placeOf(open, leaving)}`}
+        ref={sheet}
         style={
           by === null
             ? undefined

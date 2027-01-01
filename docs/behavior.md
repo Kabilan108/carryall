@@ -78,7 +78,7 @@ Bodies are streamed. Nothing holds a whole file in memory.
 - A wide window shows a picked file beside the list. A phone shows it in a drawer: pull it up for details, down to put it away.
 - Wide windows switch between gallery and list, and remember the choice in that browser.
 - Folders show as folders, without `.tar.zst`. Downloading one from the page still gives the archive.
-- Opening a search result goes to the match and marks it, in text files as well as images and PDFs.
+- Opening a search result goes to the match and marks it, in text files as well as images and PDFs. A long text file shows only the part around the match.
 
 ## Command line
 

@@ -8,7 +8,7 @@ import type { ItemId } from "@carryall/contracts/domain";
 import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
 import { ArrowLeft, Plus } from "lucide-react";
 import type { ReactNode } from "react";
-import { useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import { useEffectEvent, useLayoutEffect, useRef } from "react";
 
 import { Uploads, useFilePicker } from "./adding.tsx";
 import {
@@ -26,7 +26,8 @@ import { DeviceName, MachineTabs, SenderToggles } from "./filters.tsx";
 import { useApp } from "./hooks.ts";
 import { Excerpt, Placeholder, Trouble, Waiting } from "./list.tsx";
 import { MatchPicture, Picture } from "./picture.tsx";
-import { go, goBack, useRoute, viewEntry } from "./route.ts";
+import type { Route } from "./route.ts";
+import { go, goBack, viewEntry } from "./route.ts";
 
 const Chips = (): ReactNode => (
   <div className="flex items-center gap-2 pt-1 pb-2">
@@ -338,27 +339,29 @@ const MatchScreen = ({
   );
 };
 
-export const Phone = (): ReactNode => {
+export const Phone = ({ base }: { readonly base: Route }): ReactNode => {
   const app = useApp();
-  const route = useRoute();
   const selected = useAtomValue(app.selected);
   const clearSelection = useAtomSet(app.selection);
+  const { places } = useAtomValue(app.contents);
   const { rail } = useAtomValue(app.onScreen);
   const { revision } = useAtomValue(app.listing);
   const [query, setQuery] = useAtom(app.query);
   const [picker, chooseFiles] = useFilePicker();
-  const [base, setBase] = useState(route);
   const home = useRef<HTMLElement>(null);
-
-  if (route.screen !== "view" && route !== base) {
-    setBase(route);
-  }
 
   const open = base.id !== null;
   const showsMatch = base.screen === "match";
   const showsSearch = base.screen === "search";
   const showsHome = !showsMatch && !showsSearch;
   const peeking = showsHome && selected !== null;
+
+  const matched = places.find(
+    (place) =>
+      isTarget(base.target)(place) &&
+      place.item.id === selected?.item.id &&
+      place.version.number === selected.version.number
+  );
 
   useLayoutEffect(() => {
     if (showsHome && query !== "") {
@@ -409,7 +412,7 @@ export const Phone = (): ReactNode => {
       )}
       {(peeking || open) && (
         <Drawer
-          entry={selected}
+          entry={matched ?? selected}
           key={showsHome ? "home" : "results"}
           loading={revision === null}
           onClose={goBack}

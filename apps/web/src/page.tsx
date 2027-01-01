@@ -15,7 +15,13 @@ import { Desktop } from "./desktop.tsx";
 import { DeleteDialog } from "./details.tsx";
 import { AppContext, useApp, useLayout } from "./hooks.ts";
 import { Phone } from "./phone.tsx";
-import { go, goBack, leaveClosedItem, useRoute } from "./route.ts";
+import {
+  go,
+  goBack,
+  leaveClosedItem,
+  useRoute,
+  useRouteBelowViewer,
+} from "./route.ts";
 import { Viewer } from "./viewer.tsx";
 
 const Background = (): ReactNode => {
@@ -119,8 +125,13 @@ const Deleting = (): ReactNode => {
 
 const Screens = (): ReactNode => {
   const layout = useLayout();
+  const base = useRouteBelowViewer();
 
-  return layout === "phone" ? <Phone /> : <Desktop layout={layout} />;
+  return layout === "phone" ? (
+    <Phone base={base} />
+  ) : (
+    <Desktop layout={layout} />
+  );
 };
 
 export const Page = ({ app }: { readonly app: App }): ReactNode => (

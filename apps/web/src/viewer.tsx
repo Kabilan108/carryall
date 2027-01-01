@@ -2,12 +2,13 @@ import type { App, Chosen } from "@carryall/client/state/app";
 import type { Region } from "@carryall/client/view/crop";
 import type { Preview } from "@carryall/client/view/files";
 import { nameOf, pictureOf, previewOf } from "@carryall/client/view/files";
-import { findMatch } from "@carryall/client/view/search";
+import { textAround } from "@carryall/client/view/passage";
 import type { Match, Version } from "@carryall/contracts/domain";
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
 import { ChevronLeft, ChevronRight, X } from "lucide-react";
 import type { ReactNode } from "react";
+import { useEffect, useMemo, useRef } from "react";
 
 import { iconButton, Modal } from "./controls.tsx";
 import { DownloadButton } from "./details.tsx";
@@ -38,8 +39,18 @@ const FullPicture = ({
   </span>
 );
 
-const showMark = (mark: HTMLElement | null): void => {
-  mark?.scrollIntoView({ block: "center" });
+const Mark = ({ children }: { readonly children: ReactNode }): ReactNode => {
+  const ref = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    ref.current?.scrollIntoView({ block: "center" });
+  }, []);
+
+  return (
+    <mark className="bg-mark text-on-amber rounded-[3px]" ref={ref}>
+      {children}
+    </mark>
+  );
 };
 
 const TextContents = ({
@@ -51,40 +62,34 @@ const TextContents = ({
   readonly match: Match | null;
   readonly version: Version;
 }): ReactNode => {
-  const text = useAtomValue(app.textPreview(version));
+  const inText = match?.source === "text" ? match : null;
 
-  const shown = AsyncResult.match(text, {
-    onFailure: () => "This file can’t be shown right now.",
-    onInitial: () => "Loading",
-    onSuccess: ({ value }) => value,
-  });
+  const text = AsyncResult.match(
+    useAtomValue(
+      inText === null ? app.textPreview(version) : app.searchedText(version)
+    ),
+    {
+      onFailure: () => "This file can’t be shown right now.",
+      onInitial: () => "Loading",
+      onSuccess: ({ value }) => value,
+    }
+  );
 
-  const found =
-    match?.source === "text" && AsyncResult.isSuccess(text)
-      ? findMatch(text.value, match)
-      : null;
+  const { after, before, hit, partial } = useMemo(
+    () => textAround(text, inText, app.textPreviewBytes),
+    [app, inText, text]
+  );
 
   return (
     <div className="mx-auto w-full max-w-[900px]">
       <pre className="bg-panel rounded-md p-5 font-mono text-[13px]/5 wrap-anywhere whitespace-pre-wrap">
-        {version.size === 0 && "This file is empty."}
-        {version.size > 0 && found === null && shown}
-        {found && (
-          <>
-            {shown.slice(0, found.start)}
-            <mark
-              className="bg-mark text-on-amber rounded-[3px]"
-              ref={showMark}
-            >
-              {found.text}
-            </mark>
-            {shown.slice(found.start + found.text.length)}
-          </>
-        )}
+        {version.size === 0 ? "This file is empty." : before}
+        {hit !== "" && <Mark>{hit}</Mark>}
+        {after}
       </pre>
-      {version.size > app.textPreviewBytes && (
+      {(partial || version.size > app.textPreviewBytes) && (
         <p className="text-dim mt-3">
-          Only the start is shown. Download the file to read the rest.
+          Only part of this file is shown. Download it to read the rest.
         </p>
       )}
     </div>

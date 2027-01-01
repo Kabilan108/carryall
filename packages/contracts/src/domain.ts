@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import { Effect, Schema } from "effect";
 
 export const ItemId = Schema.String.pipe(Schema.brand("ItemId"));
 
@@ -120,7 +120,9 @@ export type DeviceKind = typeof DeviceKind.Type;
 export class Status extends Schema.Class<Status>("Status")({
   version: Schema.String,
   device: Schema.String,
-  deviceKinds: Schema.Record(Schema.String, DeviceKind),
+  deviceKinds: Schema.Record(Schema.String, DeviceKind).pipe(
+    Schema.withDecodingDefaultKey(Effect.succeed({}))
+  ),
   freeBytes: Schema.Int,
   acceptingUploads: Schema.Boolean,
 }) {}

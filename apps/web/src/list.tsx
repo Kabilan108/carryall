@@ -74,6 +74,7 @@ const CopyButton = ({ item, version }: Chosen): ReactNode => {
   return (
     <button
       aria-label={`Copy link to ${nameOf(item, version)}`}
+      title="Copy link"
       className={iconButton}
       onClick={() => {
         copy(linksOf(item, version, origin)[0].url);
@@ -134,8 +135,6 @@ const Result = ({
   readonly onOpen: (entry: Entry) => void;
   readonly words: string;
 }): ReactNode => {
-  const { copyLink, origin } = useApp();
-  const copy = useAtomSet(copyLink);
   const ago = useTimeAgo();
   const { item, match, version } = entry;
   const name = nameOf(item, version);
@@ -197,15 +196,7 @@ const Result = ({
               {openLabel(entry)}
             </button>
           )}
-          <button
-            className={quiet}
-            onClick={() => {
-              copy(linksOf(item, version, origin)[0].url);
-            }}
-            type="button"
-          >
-            Copy link
-          </button>
+          <CopyButton item={item} version={version} />
         </span>
       </div>
     </div>

@@ -61,12 +61,12 @@ export const typeOf = (item: Item, version: Version): FileType => {
     return "link";
   }
 
-  if (item.kind === "text") {
-    return "text";
-  }
-
   if (version.folder) {
     return "folder";
+  }
+
+  if (item.kind === "text") {
+    return "text";
   }
 
   const known =
