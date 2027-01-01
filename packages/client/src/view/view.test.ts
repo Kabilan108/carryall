@@ -79,6 +79,7 @@ const version = (
     createdAt: now - daysAgo * dayMillis - 240_000,
     expiresAt: now + (14 - daysAgo) * dayMillis,
     fileName: "koma-release.apk",
+    folder: false,
     from: "sietch",
     mediaType: "application/octet-stream",
     number,

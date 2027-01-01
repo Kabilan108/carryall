@@ -16,6 +16,7 @@ export interface Source {
   readonly size: number;
   readonly fileName: string;
   readonly kind: "file" | "text";
+  readonly folder: boolean;
   readonly fingerprint: string | null;
 }
 
@@ -50,6 +51,7 @@ const readStdin = Effect.fn("readStdin")(function* readStdin() {
   return {
     fileName: "stdin.txt",
     fingerprint: null,
+    folder: false,
     kind: "text",
     path,
     size: yield* sizeOf(path),
@@ -88,6 +90,7 @@ const packFolder = Effect.fn("packFolder")(function* packFolder(
   return {
     fileName: `${name}.tar.zst`,
     fingerprint: null,
+    folder: true,
     kind: "file",
     path,
     size: yield* sizeOf(path),
@@ -125,6 +128,7 @@ export const openSource = Effect.fn("openSource")(function* openSource(
       Option.getOrUndefined(info.mtime)?.getTime(),
       Option.getOrUndefined(info.ino),
     ].join("\n"),
+    folder: false,
     kind: "file",
     path,
     size: Number(info.size),

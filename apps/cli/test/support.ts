@@ -242,7 +242,7 @@ export const Described = Schema.Struct({
   from: Schema.String,
   id: Schema.String,
   kept: Schema.Boolean,
-  kind: ItemKind,
+  kind: Schema.Literals([...ItemKind.literals, "folder"]),
   latest: Schema.String,
   link: Schema.String,
   name: Schema.String,

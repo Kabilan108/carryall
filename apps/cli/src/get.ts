@@ -13,12 +13,14 @@ import {
 } from "./output.ts";
 import { Problem } from "./problem.ts";
 import { serverUrl } from "./server.ts";
+import { unpackFolder } from "./unpack.ts";
 
 export interface GetOptions {
   readonly reference: string;
   readonly to: Option.Option<string>;
   readonly version: Option.Option<number>;
   readonly force: boolean;
+  readonly noExtract: boolean;
 }
 
 const safeName = (fileName: string): string => {
@@ -29,7 +31,8 @@ const safeName = (fileName: string): string => {
 
 const chooseTarget = Effect.fnUntraced(function* chooseTarget(
   to: Option.Option<string>,
-  fileName: string
+  name: string,
+  extracting: boolean
 ) {
   const fs = yield* FileSystem.FileSystem;
   const paths = yield* Path.Path;
@@ -41,20 +44,26 @@ const chooseTarget = Effect.fnUntraced(function* chooseTarget(
     Effect.orElseSucceed(() => false)
   );
 
-  if (!isFolder && given.endsWith("/")) {
+  if (!isFolder && !extracting && given.endsWith("/")) {
     return yield* new Problem({
       code: "NotAFolder",
       message: `There is no folder at ${given}.`,
     });
   }
 
-  return isFolder ? paths.join(wanted, safeName(fileName)) : wanted;
+  return isFolder ? paths.join(wanted, safeName(name)) : wanted;
 });
 
 const alreadyExists = (target: string) =>
   new Problem({
     code: "AlreadyExists",
     message: `${target} already exists. Use --force to replace it.`,
+  });
+
+const folderInTheWay = (target: string) =>
+  new Problem({
+    code: "AlreadyExists",
+    message: `${target} already exists. Move it, or choose another path with --to.`,
   });
 
 export const get = Effect.fn("get")(function* get(options: GetOptions) {
@@ -64,13 +73,28 @@ export const get = Effect.fn("get")(function* get(options: GetOptions) {
 
   const { item, linkName, version } = yield* locateFile(
     options.reference,
-    options.version
+    options.version,
+    !options.noExtract
   );
 
-  const target = yield* chooseTarget(options.to, linkName ?? version.fileName);
+  const extracting = version.folder && !options.noExtract;
+  const name = linkName ?? version.fileName;
 
-  if (!options.force && (yield* fs.exists(target))) {
-    return yield* alreadyExists(target);
+  const target = yield* chooseTarget(
+    options.to,
+    extracting ? name.replace(/\.tar\.zst$/u, "") : name,
+    extracting
+  );
+
+  const refuseExisting = fs.exists(target).pipe(
+    Effect.filterOrFail(
+      (exists) => !exists,
+      () => (extracting ? folderInTheWay(target) : alreadyExists(target))
+    )
+  );
+
+  if (extracting || !options.force) {
+    yield* refuseExisting;
   }
 
   const partial = yield* fs.makeTempFileScoped({
@@ -109,15 +133,21 @@ export const get = Effect.fn("get")(function* get(options: GetOptions) {
     });
   }
 
-  yield* options.force
-    ? fs.rename(partial, target)
-    : fs
-        .link(partial, target)
-        .pipe(
-          Effect.catchReason("PlatformError", "AlreadyExists", () =>
-            Effect.fail(alreadyExists(target))
-          )
-        );
+  if (extracting) {
+    const unpacked = yield* unpackFolder(partial, paths.dirname(target));
+    yield* refuseExisting;
+    yield* unpacked.moveTo(target);
+  } else {
+    yield* options.force
+      ? fs.rename(partial, target)
+      : fs
+          .link(partial, target)
+          .pipe(
+            Effect.catchReason("PlatformError", "AlreadyExists", () =>
+              Effect.fail(alreadyExists(target))
+            )
+          );
+  }
 
   const described = yield* describe(item, version);
 

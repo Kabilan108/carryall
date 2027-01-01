@@ -210,6 +210,7 @@ layer(Bench.layer, { excludeTestServices: true })("carry get", (it) => {
 
       yield* get({
         force: false,
+        noExtract: false,
         reference: put.id,
         to: Option.some(target),
         version: Option.none(),

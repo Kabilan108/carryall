@@ -102,7 +102,7 @@ layer(Bench.layer, { excludeTestServices: true })("carry put", (it) => {
     })
   );
 
-  it.effect("packs a folder that unpacks to the same files", () =>
+  it.effect("packs a folder that other tools can unpack", () =>
     Effect.gen(function* test() {
       const fs = yield* FileSystem.FileSystem;
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -111,7 +111,7 @@ layer(Bench.layer, { excludeTestServices: true })("carry put", (it) => {
       yield* write("site/index.html", "<p>");
       yield* write("site/deep/a b.txt", "nested");
       const described = yield* json(Described, ["put", "site/"]);
-      yield* run(["get", described.id]);
+      yield* run(["get", described.id, "--no-extract"]);
       yield* fs.makeDirectory(file("out"));
 
       yield* spawner.string(
@@ -124,6 +124,7 @@ layer(Bench.layer, { excludeTestServices: true })("carry put", (it) => {
         ])
       );
 
+      assert.strictEqual(described.kind, "folder");
       assert.strictEqual(described.name, "site.tar.zst");
       assert.strictEqual(yield* read("out/site/index.html"), "<p>");
       assert.strictEqual(yield* read("out/site/deep/a b.txt"), "nested");

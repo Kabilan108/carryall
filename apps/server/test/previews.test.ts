@@ -178,6 +178,8 @@ describe("previews", { timeout: 120_000 }, () => {
           "DROP TABLE passageWords",
           "DROP TABLE steps",
           "DROP TABLE blobs",
+          "ALTER TABLE versions DROP COLUMN folder",
+          "ALTER TABLE uploads DROP COLUMN folder",
           "DELETE FROM effect_sql_migrations WHERE migration_id >= 2",
         ]) {
           database.run(statement);

@@ -77,6 +77,7 @@ export class UploadsGroup extends HttpApiGroup.make("uploads")
         size: Schema.Int,
         mediaType: Schema.String,
         kind: ItemKind,
+        folder: Schema.optionalKey(Schema.Boolean),
         target: UploadTarget,
         addedBy: Sender,
         kept: Schema.Boolean,

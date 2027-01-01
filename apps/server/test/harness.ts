@@ -152,6 +152,7 @@ interface TestFile {
   readonly fileName?: string;
   readonly mediaType?: string;
   readonly kind?: ItemKind;
+  readonly folder?: boolean;
   readonly target?: UploadTarget;
   readonly kept?: boolean;
 }
@@ -166,6 +167,7 @@ export const createUpload = (server: TestServer, file: TestFile) =>
     payload: {
       addedBy: "you",
       fileName: file.fileName ?? "note.txt",
+      folder: file.folder ?? false,
       kept: file.kept ?? false,
       kind: file.kind ?? "file",
       mediaType: file.mediaType ?? "text/plain",

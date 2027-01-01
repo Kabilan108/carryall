@@ -36,6 +36,12 @@ const severalItems = (matches: Matches) =>
     message: `Several items match. Check 'carry ls --json' to choose among ${[...new Set(matches.map(({ item }) => itemPath(item.id)))].join(", ")}. With rm, add --version N to delete just one version.`,
   });
 
+const severalVersions = (matches: Matches) =>
+  new Problem({
+    code: "Ambiguous",
+    message: `This link fits versions ${matches.map(({ version }) => version.number).join(", ")}. Choose one with --version.`,
+  });
+
 const inOneItem = (matches: Matches): Effect.Effect<Matches, Problem> =>
   matches.every(({ item }) => item.id === matches[0].item.id)
     ? Effect.succeed(matches)
@@ -90,17 +96,13 @@ export const locateVersion = Effect.fn("locateVersion")(function* locateVersion(
     return yield* numbered(matches, number.value, reference);
   }
 
-  return matches.length === 1
-    ? matches[0]
-    : yield* new Problem({
-        code: "Ambiguous",
-        message: `This link fits versions ${matches.map(({ version }) => version.number).join(", ")}. Choose one with --version.`,
-      });
+  return matches.length === 1 ? matches[0] : yield* severalVersions(matches);
 });
 
 export const locateFile = Effect.fn("locateFile")(function* locateFile(
   reference: string,
-  number: Option.Option<number>
+  number: Option.Option<number>,
+  extract: boolean
 ) {
   const matches = yield* contentsAt(reference);
 
@@ -114,10 +116,11 @@ export const locateFile = Effect.fn("locateFile")(function* locateFile(
     ({ exact, linkName, version }) =>
       exact &&
       version.sha256 === first.version.sha256 &&
+      (!extract || version.folder === first.version.folder) &&
       (linkName !== null || version.fileName === first.version.fileName)
   );
 
   return matches.length === 1 || sameFile
     ? first
-    : yield* severalItems(matches);
+    : yield* severalVersions(yield* inOneItem(matches));
 });

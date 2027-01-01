@@ -3,6 +3,7 @@
 Point `CARRYALL_URL` at the same server on both machines. If a transfer fails, run `carry status` on each to check access over Tailscale. Use `carry --help` to choose a command and `carry <command> --help` for its arguments and flags.
 
 - To transfer a file, run `carry put data.csv` on the source machine. Pass the full `/f/...` link it prints to `carry get` on the destination.
+- Folders work the same way. `carry get` unpacks the folder, or saves the `.tar.zst` with `--no-extract`. It never changes a folder that already exists. In JSON, `kind` is `folder`, and `path` is where `carry get` saved it.
 - If the user shared a file by name, run `carry find data.csv` and pass the matching link to `carry get`. The match may be an older version.
 - If a file upload stops, repeat the same command to resume it. Folders and stdin start over.
 

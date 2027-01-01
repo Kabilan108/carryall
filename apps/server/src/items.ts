@@ -34,6 +34,7 @@ export interface Addition {
   readonly uploadId: UploadId;
   readonly target: UploadTarget;
   readonly kind: ItemKind;
+  readonly folder: boolean;
   readonly url: string | null;
   readonly fileName: string;
   readonly mediaType: string;
@@ -59,7 +60,11 @@ const ItemRow = Schema.Struct({
   url: Schema.NullOr(Schema.String),
 });
 
-const VersionRow = Schema.Struct({ ...Version.fields, itemId: ItemId });
+const VersionRow = Schema.Struct({
+  ...Version.fields,
+  folder: Schema.BooleanFromBit,
+  itemId: ItemId,
+});
 
 const StoredFile = Schema.Struct({
   fileName: Schema.String,
@@ -100,7 +105,7 @@ const make = Effect.gen(function* make() {
   });
 
   const versionColumns = sql`itemId, number, sha256, size, fileName, mediaType,
-    device AS "from", addedBy, createdAt, expiresAt,
+    folder, device AS "from", addedBy, createdAt, expiresAt,
     CASE (
       SELECT state FROM steps
       WHERE steps.sha256 = versions.sha256 AND name = 'thumbnail'
@@ -242,6 +247,7 @@ const make = Effect.gen(function* make() {
       device: addition.device,
       expiresAt: kept ? null : now + Duration.toMillis(lifetime),
       fileName: addition.fileName,
+      folder: addition.folder ? 1 : 0,
       itemId: id,
       mediaType: addition.mediaType,
       sha256: addition.sha256,
@@ -259,7 +265,11 @@ const make = Effect.gen(function* make() {
       yield* blobs.place(addition.uploadId, addition.sha256);
 
       const id = yield* Effect.gen(function* record() {
-        const unchanged = existing?.versions[0].sha256 === addition.sha256;
+        const newest = existing?.versions[0];
+
+        const unchanged =
+          newest?.sha256 === addition.sha256 &&
+          newest.folder === addition.folder;
 
         const itemId =
           existing !== null && unchanged

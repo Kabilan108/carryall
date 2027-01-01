@@ -66,6 +66,7 @@ const UploadRow = Schema.Struct({
   addedBy: Sender,
   device: Schema.String,
   fileName: Schema.String,
+  folder: Schema.BooleanFromBit,
   id: UploadId,
   itemId: Schema.NullOr(ItemId),
   kept: Schema.BooleanFromBit,
@@ -211,6 +212,7 @@ const make = Effect.gen(function* make() {
       addedBy: payload.addedBy,
       device,
       fileName,
+      folder: payload.folder === true ? 1 : 0,
       id,
       kept: payload.kept ? 1 : 0,
       kind: payload.kind,
@@ -428,6 +430,7 @@ const make = Effect.gen(function* make() {
         fileName: `${url.host}${url.pathname}${url.search}`
           .replace(/\/$/u, "")
           .slice(0, longestFileName),
+        folder: false,
         kept: payload.kept,
         kind: "link",
         mediaType: "text/plain",
