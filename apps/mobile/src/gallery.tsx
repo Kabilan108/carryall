@@ -162,7 +162,7 @@ const Tile = ({
           styles.picture,
           { backgroundColor: theme.well },
           picked && {
-            outlineColor: theme.amber,
+            outlineColor: theme.ink,
             outlineWidth: 2,
             outlineOffset: 2,
           },
@@ -408,7 +408,7 @@ export const Gallery = ({ app, onAdd }: GalleryProps): ReactNode => {
           {revision === null && problem === null && (
             <ActivityIndicator
               accessibilityLabel="Loading files"
-              color={theme.amber}
+              color={theme.ink}
             />
           )}
           {revision !== null && (

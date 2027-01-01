@@ -308,7 +308,8 @@ const ShareSheet = ({
                       accessibilityLabel="Update existing alias"
                       value={update}
                       onValueChange={setUpdate}
-                      trackColor={{ true: c.amber }}
+                      trackColor={{ false: c.line, true: c.dim }}
+                      thumbColor={c.ink}
                     />
                   )}
                 </View>
@@ -325,7 +326,8 @@ const ShareSheet = ({
               accessibilityLabel="Keep"
               value={kept}
               onValueChange={setKept}
-              trackColor={{ true: c.amber }}
+              trackColor={{ false: c.line, true: c.dim }}
+              thumbColor={c.ink}
             />
           </View>
           <Pressable
