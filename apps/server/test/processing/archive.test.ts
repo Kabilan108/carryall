@@ -25,7 +25,7 @@ const makeFolder = Effect.fnUntraced(function* makeFolder() {
 });
 
 describe("archives", { timeout: 60_000 }, () => {
-  it.effect("list what is at the top of a folder", () =>
+  it.effect("list everything in a folder, a level at a time", () =>
     Effect.gen(function* test() {
       const fs = yield* FileSystem.FileSystem;
       const { add, processing } = yield* start(yield* temporaryFolder);
@@ -36,11 +36,14 @@ describe("archives", { timeout: 60_000 }, () => {
 
       const expected = new ArchiveContents({
         entries: [
-          { folder: true, name: "2026 trip", size: 6 },
-          { folder: false, name: "link", size: 0 },
-          { folder: false, name: "no te -> ünï.txt", size: 3 },
-          { folder: false, name: "page 9.txt", size: 0 },
-          { folder: false, name: "page 10.txt", size: 0 },
+          { folder: true, items: 2, path: "2026 trip", size: 6 },
+          { folder: false, items: 0, path: "link", size: 0 },
+          { folder: false, items: 0, path: "no te -> ünï.txt", size: 3 },
+          { folder: false, items: 0, path: "page 9.txt", size: 0 },
+          { folder: false, items: 0, path: "page 10.txt", size: 0 },
+          { folder: true, items: 1, path: "2026 trip/deep", size: 4 },
+          { folder: false, items: 0, path: "2026 trip/b.txt", size: 2 },
+          { folder: false, items: 0, path: "2026 trip/deep/a.txt", size: 4 },
         ],
         total: 5,
       });
@@ -73,7 +76,7 @@ describe("archives", { timeout: 60_000 }, () => {
       const { add, processing } = yield* start(yield* temporaryFolder);
       const folder = yield* fs.makeTempDirectoryScoped();
 
-      const names = Array.from({ length: 250 }, (_, index) => `f${index}`);
+      const names = Array.from({ length: 5010 }, (_, index) => `f${index}`);
 
       for (const name of names) {
         yield* fs.writeFileString(`${folder}/${name}`, "x");
@@ -86,11 +89,12 @@ describe("archives", { timeout: 60_000 }, () => {
         yield* add(yield* fs.readFile(archive))
       );
 
-      assert.strictEqual(total, 250);
-      assert.strictEqual(entries.length, 200);
+      assert.strictEqual(total, 5010);
+      assert.strictEqual(entries.length, 5000);
       assert.deepStrictEqual(entries[2], {
         folder: false,
-        name: "f2",
+        items: 0,
+        path: "f2",
         size: 1,
       });
     }).pipe(Effect.scoped, Effect.provide(TestPlatform))

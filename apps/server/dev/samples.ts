@@ -222,14 +222,14 @@ const video = made("mp4", "ffmpeg", (file) => [
   }))
 );
 
-const folder = Effect.fnUntraced(function* folder(
+const writeFiles = Effect.fnUntraced(function* writeFiles(
   name: string,
-  files: Readonly<Record<string, string>>
+  files: readonly (readonly [path: string, contents: string])[]
 ) {
   const fs = yield* FileSystem.FileSystem;
   const base = yield* fs.makeTempDirectoryScoped();
 
-  for (const [path, contents] of Object.entries(files)) {
+  for (const [path, contents] of files) {
     const file = `${base}/${name}/${path}`;
 
     yield* fs.makeDirectory(file.slice(0, file.lastIndexOf("/")), {
@@ -239,6 +239,15 @@ const folder = Effect.fnUntraced(function* folder(
     yield* fs.writeFileString(file, `${contents}\n`);
   }
 
+  return base;
+});
+
+const folder = Effect.fnUntraced(function* folder(
+  name: string,
+  files: Readonly<Record<string, string>>
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const base = yield* writeFiles(name, Object.entries(files));
   const archive = `${base}/folder.tar.zst`;
   yield* run("tar", ["--zstd", "-cf", archive, "-C", base, name]);
 
@@ -263,6 +272,63 @@ const archive = Effect.fnUntraced(function* archive() {
     mediaType: "application/zip",
   };
 }, Effect.scoped);
+
+const siteBuild = Effect.fnUntraced(function* siteBuild() {
+  const fs = yield* FileSystem.FileSystem;
+
+  const pages = Array.from({ length: 14 }, (_, page) => [
+    [`page-${page + 1}/index.html`, `<h1>Page ${page + 1}</h1>`] as const,
+    [`page-${page + 1}/assets/style.css`, "body { margin: 0; }"] as const,
+    [`page-${page + 1}/assets/main.js`, "export {};"] as const,
+  ]);
+
+  const base = yield* writeFiles("site", [
+    ["README.md", "# Site"],
+    ["sitemap.json", "[]"],
+    ...pages.flat(),
+  ]);
+
+  yield* run("bsdtar", ["-acf", `${base}/a.zip`, "-C", base, "site"]);
+
+  return {
+    bytes: yield* fs.readFile(`${base}/a.zip`),
+    fileName: "site-build.zip",
+    mediaType: "application/zip",
+  };
+}, Effect.scoped);
+
+const relayNotes = text("relay-box.md", [
+  "# Relay box",
+  "",
+  "Notes for the **relay** box. See [the docs](https://docs.platformio.org).",
+  "",
+  "1. Flash the board",
+  "2. Wire the relay",
+  "   - red to 5 V",
+  "   - black to ground",
+  "",
+  "> Check the fuse first.",
+  "",
+  "```cpp",
+  "void setup() { relay::begin(); }",
+  "```",
+  "",
+  "| Part | Count |",
+  "| --- | ---: |",
+  "| Relay | 2 |",
+  "| Fuse | 1 |",
+]);
+
+const partsList = text(
+  "parts-list.csv",
+  [
+    "part,supplier,note,count,price",
+    '"Screws, M4",Corner shop,"says ""stainless"" on the box",16,0.12',
+    "Relay module,,two channels,2,4.20",
+    'Terminal block,Corner shop,"line one\nline two",4,0.85',
+  ],
+  "text/csv"
+);
 
 const buildLog = (fileName: string, count: number): readonly string[] =>
   Array.from({ length: count }, (_, line) => {
@@ -389,6 +455,13 @@ export const samples = Effect.gen(function* makeSamples() {
       ),
       { addedBy: agent, daysAgo: 1.16, device: desktop }
     ),
+    sample(yield* siteBuild(), {
+      addedBy: agent,
+      daysAgo: 0.11,
+      device: desktop,
+    }),
+    sample(relayNotes, { addedBy: agent, daysAgo: 1.17, device: laptop }),
+    sample(partsList, { daysAgo: 1.18, device: laptop }),
     sample(shelf(" "), { alias: "shelf", daysAgo: 2.3, device: laptop }),
     sample(shelf("x"), { alias: "shelf", daysAgo: 1.2, device: laptop }),
     sample(

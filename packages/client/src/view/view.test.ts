@@ -254,6 +254,7 @@ describe("files", () => {
       version(1, 0),
       version(1, 0, { fileName: "a.pdf", mediaType: "application/pdf" }),
       version(1, 0, { fileName: "notes.md" }),
+      version(1, 0, { fileName: "notes.markdown" }),
       version(1, 0, { fileName: "bench.tar.zst" }),
       version(1, 0, { fileName: "mystery" }),
     ].map((each) => typeOf(item("a", [each]), each));
@@ -261,6 +262,7 @@ describe("files", () => {
     assert.deepStrictEqual(types, [
       "android",
       "pdf",
+      "text",
       "text",
       "archive",
       "file",

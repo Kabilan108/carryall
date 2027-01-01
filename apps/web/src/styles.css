@@ -59,3 +59,98 @@
 @utility scroll-hidden {
   scrollbar-width: none;
 }
+
+@layer components {
+  .markdown {
+    overflow-wrap: anywhere;
+
+    > :first-child {
+      margin-top: 0;
+    }
+
+    > :last-child {
+      margin-bottom: 0;
+    }
+
+    h1,
+    h2,
+    h3,
+    h4,
+    h5,
+    h6 {
+      @apply mt-5 mb-2 leading-snug font-semibold;
+    }
+
+    h1 {
+      font-size: 1.5em;
+    }
+
+    h2 {
+      font-size: 1.25em;
+    }
+
+    h3 {
+      font-size: 1.1em;
+    }
+
+    p,
+    ul,
+    ol,
+    pre,
+    blockquote,
+    table {
+      @apply my-3;
+    }
+
+    ul {
+      @apply list-disc pl-5;
+    }
+
+    ol {
+      @apply list-decimal pl-6;
+    }
+
+    li {
+      @apply my-1;
+    }
+
+    li > ul,
+    li > ol,
+    li > p {
+      @apply my-1;
+    }
+
+    .contains-task-list {
+      @apply list-none pl-0;
+    }
+
+    input[type="checkbox"] {
+      @apply accent-amber mr-2 size-4 align-[-3px] opacity-100;
+    }
+
+    code {
+      @apply bg-raise rounded px-1 py-0.5 font-mono text-[0.9em];
+    }
+
+    pre {
+      @apply bg-raise scroll-thin overflow-x-auto rounded-md p-3;
+    }
+
+    pre code {
+      @apply bg-transparent p-0;
+    }
+
+    blockquote {
+      @apply border-edge text-dim border-l-2 pl-3;
+    }
+
+    hr {
+      @apply border-line my-5;
+    }
+
+    th,
+    td {
+      @apply border-line border px-3 py-1.5 text-left;
+    }
+  }
+}

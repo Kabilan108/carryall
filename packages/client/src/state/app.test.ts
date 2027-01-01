@@ -871,6 +871,24 @@ describe("adding", () => {
 });
 
 describe("copying and previews", () => {
+  it.effect("says when only part of a text was copied", () =>
+    Effect.gen(function* test() {
+      const { app, registry } = yield* start([]);
+
+      registry.set(app.copyText, { partial: false, text: "all of it" });
+      yield* TestClock.adjust("1 millis");
+      assert.strictEqual(registry.get(app.notice)?.text, "Text copied");
+
+      registry.set(app.copyText, { partial: true, text: "the start" });
+      yield* TestClock.adjust("1 millis");
+
+      assert.strictEqual(
+        registry.get(app.notice)?.text,
+        "Copied the part shown"
+      );
+    })
+  );
+
   it.effect("reports whether the link was copied", () =>
     Effect.gen(function* test() {
       const works = yield* start([]);
