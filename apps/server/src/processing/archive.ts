@@ -6,23 +6,24 @@ import type { Blob } from "./blob.ts";
 import { store } from "./pictures.ts";
 import { toolLines, ToolFailed } from "./tool.ts";
 
-const mostEntries = 200;
+const mostEntries = 5000;
 
 const listingSeconds = 180;
 
-export const contentsFile = "contents.json";
+export const contentsFile = "tree.json";
 
 const names = new Intl.Collator("en", { numeric: true });
 
 interface Node {
-  readonly children: Map<string, Node>;
+  children: Map<string, Node> | null;
   folder: boolean;
   size: number;
 }
 
-const newNode = (): Node => ({ children: new Map(), folder: false, size: 0 });
+const newNode = (): Node => ({ children: null, folder: false, size: 0 });
 
 const childOf = (parent: Node, name: string): Node => {
+  parent.children ??= new Map();
   const child = parent.children.get(name) ?? newNode();
   parent.children.set(name, child);
 
@@ -40,39 +41,63 @@ const addLine = (root: Node, line: string): void => {
       ? path.replace(/ (?:->|link to) .*$/u, "")
       : path;
 
-  const [top, inside, ...deeper] = plain
-    .split("/")
-    .filter((part) => part !== "" && part !== ".");
+  const parts = plain.split("/").filter((part) => part !== "" && part !== ".");
 
-  if (top === undefined || top === "__MACOSX") {
+  if (parts.length === 0 || parts[0] === "__MACOSX") {
     return;
   }
 
   const bytes = Number(size);
-  const first = childOf(root, top);
-  first.size += bytes;
-  first.folder ||= kind === "d" || inside !== undefined;
+  let node = root;
 
-  if (inside !== undefined) {
-    const second = childOf(first, inside);
-    second.size += bytes;
-    second.folder ||= kind === "d" || deeper.length > 0;
+  for (const part of parts) {
+    node.folder = true;
+    node = childOf(node, part);
+    node.size += bytes;
   }
+
+  node.folder ||= kind === "d";
 };
 
-const entriesOf = ({ children }: Node): readonly ArchiveEntry[] =>
-  [...children]
-    .map(([name, { folder, size }]) => ({ folder, name, size }))
-    .toSorted(
-      (left, right) =>
-        Number(right.folder) - Number(left.folder) ||
-        names.compare(left.name, right.name)
-    );
+const inOrder = ({ children }: Node): readonly (readonly [string, Node])[] =>
+  [...(children ?? [])].toSorted(
+    ([leftName, left], [rightName, right]) =>
+      Number(right.folder) - Number(left.folder) ||
+      names.compare(leftName, rightName)
+  );
 
-const topLevel = (root: Node): readonly ArchiveEntry[] => {
-  const [only, ...others] = root.children.values();
+const shownRoot = (root: Node): Node => {
+  const [only, ...others] = root.children?.values() ?? [];
 
-  return entriesOf(only?.folder === true && others.length === 0 ? only : root);
+  return only?.folder === true && others.length === 0 ? only : root;
+};
+
+const entriesOf = (root: Node): readonly ArchiveEntry[] => {
+  const entries: ArchiveEntry[] = [];
+  const folders: (readonly [string, Node])[] = [["", root]];
+
+  for (const [parent, folder] of folders) {
+    for (const [name, node] of inOrder(folder)) {
+      if (entries.length === mostEntries) {
+        return entries;
+      }
+
+      const path = `${parent}${name}`;
+
+      entries.push({
+        folder: node.folder,
+        items: node.children?.size ?? 0,
+        path,
+        size: node.size,
+      });
+
+      if (node.children !== null) {
+        folders.push([`${path}/`, node]);
+      }
+    }
+  }
+
+  return entries;
 };
 
 const encode = Schema.encodeEffect(Schema.fromJsonString(ArchiveContents));
@@ -99,19 +124,19 @@ export const listContents = (blob: Blob) =>
         )
       );
 
-      const entries = topLevel(root);
-
-      if (root.children.size === 0) {
+      if (root.children === null) {
         return yield* new ToolFailed({
           reason: "nothing in it",
           tool: "bsdtar",
         });
       }
 
+      const shown = shownRoot(root);
+
       return yield* encode(
         new ArchiveContents({
-          entries: entries.slice(0, mostEntries),
-          total: entries.length,
+          entries: entriesOf(shown),
+          total: shown.children?.size ?? 0,
         })
       ).pipe(Effect.flatMap((json) => fs.writeFileString(to, json)));
     })

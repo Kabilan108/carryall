@@ -1,4 +1,5 @@
 import type { App } from "@carryall/client/state/app";
+import { previewOf } from "@carryall/client/view/files";
 import { findItem, isTarget } from "@carryall/client/view/listing";
 import {
   useAtom,
@@ -23,6 +24,7 @@ import {
   useRoute,
   useRouteBelowViewer,
 } from "./route.ts";
+import { Toast } from "./toast.tsx";
 import { Viewer } from "./viewer.tsx";
 
 const Background = (): ReactNode => {
@@ -55,25 +57,6 @@ const Background = (): ReactNode => {
   return null;
 };
 
-const Toast = (): ReactNode => {
-  const notice = useAtomValue(useApp().notice);
-
-  return (
-    <div
-      className="pointer-events-none fixed inset-x-4 bottom-7 z-30 flex justify-center max-[700px]:bottom-44"
-      role="status"
-    >
-      {notice && (
-        <span
-          className={`text-page max-w-full truncate rounded-lg px-4 py-2.5 font-semibold transition-opacity duration-200 starting:opacity-0 ${notice.tone === "done" ? "bg-ink" : "bg-problem"}`}
-        >
-          {notice.text}
-        </span>
-      )}
-    </div>
-  );
-};
-
 const CurrentView = (): ReactNode => {
   const app = useApp();
   const { items, revision } = useAtomValue(app.listing);
@@ -85,7 +68,12 @@ const CurrentView = (): ReactNode => {
     ({ number }) => number === target?.version
   );
 
-  const gone = screen === "view" && revision !== null && !version;
+  const viewable =
+    item !== null &&
+    version !== undefined &&
+    previewOf(item, version) !== "none";
+
+  const gone = screen === "view" && revision !== null && !viewable;
 
   useEffect(() => {
     if (gone) {
@@ -95,8 +83,7 @@ const CurrentView = (): ReactNode => {
 
   return (
     screen === "view" &&
-    item &&
-    version && (
+    viewable && (
       <Viewer
         chosen={{ item, version }}
         match={places.find(isTarget(target))?.match ?? null}

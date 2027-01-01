@@ -87,8 +87,9 @@ export class SearchHit extends Schema.Class<SearchHit>("SearchHit")({
 }) {}
 
 export const ArchiveEntry = Schema.Struct({
-  name: Schema.String,
+  path: Schema.String,
   folder: Schema.Boolean,
+  items: Schema.Int,
   size: Schema.Int,
 });
 

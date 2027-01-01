@@ -82,7 +82,10 @@ Bodies are streamed. Nothing holds a whole file in memory.
 - Folders show as folders, without `.tar.zst`. Downloading one from the page still gives the archive.
 - Opening a search result goes to the match and marks it, in text files as well as images and PDFs. A long text file shows only the part around the match.
 
-- A folder shows what is at its top level. `/api/items/<id>/versions/<number>/contents` has the list, and also works for zip and tar archives. An archive holding one folder lists what is in that folder.
+- Folders, and archives such as zip and tar files, show what is in them. Folders inside open in place, one by one or all at once. The list keeps its height and scrolls inside. A list of ten or more starts with the first seven and "Show all". Files in the list can't be opened or downloaded on their own. An archive that can't be read keeps its icon.
+- `/api/items/<id>/versions/<number>/contents` has the list, each level before the ones inside it, up to 5,000 entries. `items` counts what is directly in a folder, and `total` what is at the top. An archive holding one folder lists what is in that folder.
+- CSV and TSV files show as a table and Markdown files show formatted, in the details and when opened. Opened files can switch to the plain text. Headings and cells stay on one line unless they are long, and the headings stay in view. A search result in one still opens as text, at the match. A table shows up to 1,000 rows, and one with more than 50,000 cells opens as text. Markdown never loads pictures or runs HTML from the file.
+- A wide window opens a file in a pop-up over the page. A phone uses the whole screen. A file without a preview doesn't open. Opened text has a button that copies what is shown.
 - Recordings and videos say how long they are.
 
 ## Command line

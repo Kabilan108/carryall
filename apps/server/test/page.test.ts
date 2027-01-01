@@ -55,4 +55,32 @@ describe("the web page", () => {
       }
     }).pipe(Effect.provide(TestPlatform))
   );
+
+  it.effect("is the new one after an update with the same size and date", () =>
+    Effect.gen(function* test() {
+      const fs = yield* FileSystem.FileSystem;
+      const web = yield* temporaryFolder;
+      const index = `${web}/index.html`;
+
+      const server = yield* startServer(yield* temporaryFolder, {
+        CARRYALL_WEB_DIR: web,
+      });
+
+      yield* fs.writeFileString(index, "<p>old</p>");
+      yield* fs.utimes(index, 1, 1);
+      const { etag = "" } = (yield* request(server, "GET", "/")).headers;
+
+      yield* fs.writeFileString(index, "<p>new</p>");
+      yield* fs.utimes(index, 1, 1);
+
+      for (const path of ["/", "/i/some-item"]) {
+        const page = yield* request(server, "GET", path, {
+          headers: { "if-none-match": etag },
+        });
+
+        assert.strictEqual(page.status, 200, path);
+        assert.strictEqual(page.body, "<p>new</p>");
+      }
+    }).pipe(Effect.provide(TestPlatform))
+  );
 });

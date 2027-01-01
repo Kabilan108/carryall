@@ -1,5 +1,6 @@
 import { Effect, Layer, Option } from "effect";
 import {
+  Headers,
   HttpRouter,
   HttpServerRequest,
   HttpServerRespondable,
@@ -60,16 +61,30 @@ export const Page = Layer.unwrap(
           "private, max-age=31536000, immutable"
         );
 
-        yield* router.add("GET", "/assets/*", assets);
-        yield* router.add("GET", "/*", files);
-
-        yield* router.add("GET", "/i/*", (request) =>
+        const current = (
+          request: HttpServerRequest.HttpServerRequest,
+          url: string
+        ) =>
           files.pipe(
             Effect.provideService(
               HttpServerRequest.HttpServerRequest,
-              request.modify({ url: "/index.html" })
+              request.modify({
+                headers: Headers.removeMany(request.headers, [
+                  "if-modified-since",
+                  "if-none-match",
+                ]),
+                url,
+              })
             )
-          )
+          );
+
+        yield* router.add("GET", "/assets/*", assets);
+        yield* router.add("GET", "/*", (request) =>
+          current(request, request.url)
+        );
+
+        yield* router.add("GET", "/i/*", (request) =>
+          current(request, "/index.html")
         );
       })
     );
