@@ -1,4 +1,5 @@
 {
+  build,
   lib,
   stdenvNoCC,
   callPackage,
@@ -25,7 +26,7 @@ let
     ];
   };
 in
-stdenvNoCC.mkDerivation {
+stdenvNoCC.mkDerivation (finalAttrs: {
   pname = "carryall-server";
   version = "0.1.0";
   src = callPackage ./source.nix { };
@@ -42,6 +43,8 @@ stdenvNoCC.mkDerivation {
     runHook preBuild
     export HOME=$TMPDIR
     cp -R --no-preserve=mode ${dependencies}/. .
+    substituteInPlace apps/server/package.json \
+      --replace-fail '"version": "${finalAttrs.version}"' '"version": "${finalAttrs.version} (${build})"'
     bun build apps/server/src/main.ts --target bun --outfile server.js
     (cd apps/web && node node_modules/vite/bin/vite.js build)
     runHook postBuild
@@ -72,4 +75,4 @@ stdenvNoCC.mkDerivation {
     mainProgram = "carryall-server";
     platforms = [ "x86_64-linux" ];
   };
-}
+})

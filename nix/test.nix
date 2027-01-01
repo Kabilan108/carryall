@@ -34,6 +34,10 @@
     machine.wait_for_unit("carryall.service")
     machine.wait_for_open_port(8347)
 
+    build = r"0\.1\.0 \([0-9a-f]{7,}(-dirty)?, [0-9]{4}-[0-9]{2}-[0-9]{2}\)"
+    machine.succeed(f"carry --version | grep -E '{build}'")
+    machine.succeed(f"carry status | grep -E '{build}'")
+
     machine.succeed("dd if=/dev/urandom of=/tmp/large.bin bs=1M count=200")
     machine.succeed("carry put /tmp/large.bin --as large --keep")
     machine.succeed("carry get large --to /tmp/copy.bin && cmp /tmp/large.bin /tmp/copy.bin")

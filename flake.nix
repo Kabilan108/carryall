@@ -12,11 +12,14 @@
           "x86_64-linux"
           "aarch64-linux"
         ] (system: f nixpkgs.legacyPackages.${system});
+      date = builtins.match "(.{4})(.{2})(.{2}).*" self.lastModifiedDate;
+      commit = self.shortRev or self.dirtyShortRev or "unknown commit";
+      build = "${commit}, ${nixpkgs.lib.concatStringsSep "-" date}";
     in
     {
       overlays.default = final: _: {
-        carry = final.callPackage ./nix/cli.nix { };
-        carryall-server = final.callPackage ./nix/server.nix { };
+        carry = final.callPackage ./nix/cli.nix { inherit build; };
+        carryall-server = final.callPackage ./nix/server.nix { inherit build; };
       };
 
       nixosModules.default = ./nix/module.nix;
@@ -26,8 +29,8 @@
           pkgs = nixpkgs.legacyPackages.x86_64-linux;
         in
         {
-          carry = pkgs.callPackage ./nix/cli.nix { };
-          carryall-server = pkgs.callPackage ./nix/server.nix { };
+          carry = pkgs.callPackage ./nix/cli.nix { inherit build; };
+          carryall-server = pkgs.callPackage ./nix/server.nix { inherit build; };
           default = self.packages.x86_64-linux.carry;
         };
 
