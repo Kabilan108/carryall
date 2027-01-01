@@ -10,6 +10,8 @@ import { explain } from "./problem.ts";
 
 const args = Bun.argv.slice(2);
 
+const namesCommand = args.some((arg) => !arg.startsWith("-"));
+
 const wantsJson = args.includes("--json");
 
 const report = (problem: { readonly code: string; readonly message: string }) =>
@@ -39,7 +41,11 @@ Command.runWith(carry, { version: packageJson.version })(
     Layer.mergeAll(
       BunHttpClient.layer,
       BunServices.layer,
-      CliConfig.layer({ builtIns: [GlobalFlag.Help] }),
+      CliConfig.layer({
+        builtIns: namesCommand
+          ? [GlobalFlag.Help]
+          : [GlobalFlag.Help, GlobalFlag.Version],
+      }),
       presenter
     )
   ),

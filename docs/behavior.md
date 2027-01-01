@@ -73,7 +73,7 @@ Bodies are streamed. Nothing holds a whole file in memory.
 
 ## Command line
 
-`carry --help` lists commands. `carry <command> --help` lists arguments and flags. `CARRYALL_URL` sets the server origin.
+`carry --help` lists commands. `carry <command> --help` lists arguments and flags. `carry --version` and `carry status` print the version, commit and commit date of the installed CLI and the running server. Builds outside Nix print only the version. `CARRYALL_URL` sets the server origin.
 
 - Runs marked by `AI_AGENT`, `CLAUDECODE`, `CODEX_THREAD_ID`, `T3CODE_THREAD_ID` or `CARRYALL_AGENT=1` upload as `agent`. Anything else is `you`.
 - `put` always makes a new item. `put --as koma` also names it, and fails if the name is taken, saying what has it.

@@ -1,4 +1,5 @@
 {
+  build,
   lib,
   stdenvNoCC,
   callPackage,
@@ -11,7 +12,7 @@
 let
   dependencies = callPackage ./dependencies.nix { };
 in
-stdenvNoCC.mkDerivation {
+stdenvNoCC.mkDerivation (finalAttrs: {
   pname = "carry";
   version = "0.1.0";
   src = callPackage ./source.nix { };
@@ -28,6 +29,8 @@ stdenvNoCC.mkDerivation {
     runHook preBuild
     export HOME=$TMPDIR
     cp -R --no-preserve=mode ${dependencies}/. .
+    substituteInPlace apps/cli/package.json \
+      --replace-fail '"version": "${finalAttrs.version}"' '"version": "${finalAttrs.version} (${build})"'
     bun build apps/cli/src/main.ts --compile --outfile carry
     runHook postBuild
   '';
@@ -50,4 +53,4 @@ stdenvNoCC.mkDerivation {
     mainProgram = "carry";
     platforms = [ "x86_64-linux" ];
   };
-}
+})
