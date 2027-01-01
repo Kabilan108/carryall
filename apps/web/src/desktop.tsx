@@ -362,6 +362,7 @@ export const Desktop = ({
       !drawer &&
       target instanceof Element &&
       target.isConnected &&
+      document.getSelection()?.isCollapsed !== false &&
       target.closest("a, aside, button, dialog, input, label") === null
     ) {
       deselect();

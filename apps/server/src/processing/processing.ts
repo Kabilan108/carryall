@@ -182,7 +182,8 @@ const make = Effect.gen(function* make() {
     const blob = blobOf(sha256);
     const listing = existing(path.join(blob.folder, contentsFile), "contents");
 
-    const list = listContents(blob).pipe(
+    const list = fs.exists(path.join(blob.folder, contentsFile)).pipe(
+      Effect.flatMap((exists) => (exists ? Effect.void : listContents(blob))),
       Effect.catchCause((cause) =>
         Effect.logWarning(`No contents of ${sha256}`, cause)
       ),

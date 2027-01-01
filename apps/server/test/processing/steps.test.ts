@@ -124,8 +124,9 @@ describe("steps", { timeout: 60_000 }, () => {
         [3, 3, 3, 3, 3, 3]
       );
 
-      const text = yield* settled(yield* add("not a sound"));
+      const text = yield* settled(yield* add("ID3,Name,First"));
       assert.strictEqual(text.length, "none");
+      assert.strictEqual((yield* sql`SELECT 1 FROM passages`).length, 1);
     }).pipe(Effect.provide(TestPlatform))
   );
 

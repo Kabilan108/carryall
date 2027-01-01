@@ -359,6 +359,10 @@ describe("files", () => {
     const only = item("a", [memo]);
     assert.strictEqual(detailLabel(only, memo), "Recording, 1:35");
     assert.strictEqual(versionAndSize(only, memo), "837 KB, 1:35");
+
+    const named = item("a", [memo], { alias: Alias.make("memo") });
+    assert.strictEqual(detailLabel(named, memo), "Version 1, 1:35");
+    assert.strictEqual(versionAndSize(named, memo), "Version 1, 837 KB, 1:35");
   });
 
   it("shows the five newest versions and the selected one", () => {

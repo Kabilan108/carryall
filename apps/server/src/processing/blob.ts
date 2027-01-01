@@ -16,7 +16,7 @@ const signatures: readonly (readonly [Kind, RegExp])[] = [
   ["image", /^(?:\u00FF\u00D8\u00FF|\u0089PNG|GIF8[79]a|RIFF.{4}WEBP)/su],
   ["image", /^(?:II\*|MM.\*)/su],
   ["image", /^.{4}ftyp(?:avi[fs]|he[iv][cfmsx]|mif1|msf1)/su],
-  ["audio", /^(?:ID3|fLaC|OggS|RIFF.{4}WAVE|.{4}ftypM4[AB])/su],
+  ["audio", /^(?:ID3\p{Cc}|fLaC|OggS|RIFF.{4}WAVE|.{4}ftypM4[AB])/su],
   ["audio", /^\u00FF[\u00E2-\u00E7\u00F0-\u00FD]/u],
   ["video", /^(?:.{4}ftyp|.E\u00DF\u00A3|RIFF.{4}AVI )/su],
 ];

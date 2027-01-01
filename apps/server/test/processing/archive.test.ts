@@ -50,6 +50,23 @@ describe("archives", { timeout: 60_000 }, () => {
     }).pipe(Effect.scoped, Effect.provide(TestPlatform))
   );
 
+  it.effect("show an empty folder as empty", () =>
+    Effect.gen(function* test() {
+      const fs = yield* FileSystem.FileSystem;
+      const { add, processing } = yield* start(yield* temporaryFolder);
+      const folder = yield* fs.makeTempDirectoryScoped();
+      yield* fs.makeDirectory(`${folder}/nothing`);
+      const archive = `${folder}/a.tar.zst`;
+      yield* run("tar", ["--zstd", "-cf", archive, "-C", folder, "nothing"]);
+
+      const { entries, total } = yield* processing.contents(
+        yield* add(yield* fs.readFile(archive))
+      );
+
+      assert.deepStrictEqual([entries, total], [[], 0]);
+    }).pipe(Effect.scoped, Effect.provide(TestPlatform))
+  );
+
   it.effect("list several things at the top, and only so many", () =>
     Effect.gen(function* test() {
       const fs = yield* FileSystem.FileSystem;

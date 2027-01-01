@@ -12,6 +12,8 @@ const listingSeconds = 180;
 
 export const contentsFile = "contents.json";
 
+const names = new Intl.Collator("en", { numeric: true });
+
 interface Node {
   readonly children: Map<string, Node>;
   folder: boolean;
@@ -64,7 +66,7 @@ const entriesOf = ({ children }: Node): readonly ArchiveEntry[] =>
     .toSorted(
       (left, right) =>
         Number(right.folder) - Number(left.folder) ||
-        left.name.localeCompare(right.name, "en", { numeric: true })
+        names.compare(left.name, right.name)
     );
 
 const topLevel = (root: Node): readonly ArchiveEntry[] => {
@@ -99,7 +101,7 @@ export const listContents = (blob: Blob) =>
 
       const entries = topLevel(root);
 
-      if (entries.length === 0) {
+      if (root.children.size === 0) {
         return yield* new ToolFailed({
           reason: "nothing in it",
           tool: "bsdtar",

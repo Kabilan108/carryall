@@ -143,9 +143,12 @@ export const sizeOrType = (item: Item, version: Version): string =>
   item.kind === "link" ? "Link" : sizeLabel(version.size);
 
 export const versionAndSize = (item: Item, version: Version): string =>
-  hasVersions(item)
-    ? `Version ${version.number}, ${sizeLabel(version.size)}`
-    : withLength(sizeOrType(item, version), version);
+  withLength(
+    hasVersions(item)
+      ? `Version ${version.number}, ${sizeLabel(version.size)}`
+      : sizeOrType(item, version),
+    version
+  );
 
 export const downloadLabel = (type: FileType): string => {
   if (type === "android") {
