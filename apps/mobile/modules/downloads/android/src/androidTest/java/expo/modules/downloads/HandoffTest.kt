@@ -3,8 +3,19 @@ package expo.modules.downloads
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.contract.ActivityResultContract
+import androidx.core.app.ActivityOptionsCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
+import java.io.IOException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -56,18 +67,81 @@ class HandoffTest {
     }
   }
 
-  @Test fun asksWhereToSaveTheArchiveAndIgnoresCancelledOrFileResults() {
-    val archive = Destination("notes.tar.zst", "application/zstd")
-    val picker = CreateDocument.createIntent(context, archive)
-    assertEquals(Intent.ACTION_CREATE_DOCUMENT, picker.action)
-    assertTrue(picker.hasCategory(Intent.CATEGORY_OPENABLE))
-    assertEquals(archive.type, picker.type)
-    assertEquals(archive.name, picker.getStringExtra(Intent.EXTRA_TITLE))
-    val uri = Uri.parse("content://example/document/123")
-    val result = Intent().setData(uri)
-    assertEquals(uri, CreateDocument.parseResult(archive, Activity.RESULT_OK, result))
-    assertNull(CreateDocument.parseResult(archive, Activity.RESULT_CANCELED, result))
-    result.data = Uri.fromFile(folder.newFile())
-    assertNull(CreateDocument.parseResult(archive, Activity.RESULT_OK, result))
+  private class Host : LifecycleOwner {
+    override val lifecycle = LifecycleRegistry(this).apply {
+      currentState = Lifecycle.State.RESUMED
+    }
+  }
+
+  private inner class Picker : ActivityResultRegistry() {
+    lateinit var intent: Intent
+    var code = 0
+    override fun <I, O> onLaunch(
+      requestCode: Int,
+      contract: ActivityResultContract<I, O>,
+      input: I,
+      options: ActivityOptionsCompat?,
+    ) {
+      code = requestCode
+      intent = contract.createIntent(context, input)
+    }
+  }
+
+  @Test fun destroyingThePickerHostReleasesTheWaitAndIgnoresLateResults() {
+    InstrumentationRegistry.getInstrumentation().runOnMainSync {
+      runBlocking {
+        withTimeout(5000) {
+          val picker = Picker()
+          val firstHost = Host()
+          val first = async(start = CoroutineStart.UNDISPATCHED) {
+            request.pickDocument(picker, firstHost.lifecycle)
+          }
+          val oldCode = picker.code
+          firstHost.lifecycle.currentState = Lifecycle.State.DESTROYED
+          assertNull(first.await())
+
+          val host = Host()
+          val next = async(start = CoroutineStart.UNDISPATCHED) {
+            request.pickDocument(picker, host.lifecycle)
+          }
+          val old = Uri.parse("content://example/document/old")
+          picker.dispatchResult(oldCode, Activity.RESULT_OK, Intent().setData(old))
+          assertFalse(next.isCompleted)
+          val uri = Uri.parse("content://example/document/new")
+          picker.dispatchResult(picker.code, Activity.RESULT_OK, Intent().setData(uri))
+          assertEquals(uri, next.await())
+          assertEquals(0, host.lifecycle.observerCount)
+        }
+      }
+    }
+  }
+
+  @Test fun asksWhereToSaveTheArchiveAndRejectsInvalidResults() {
+    InstrumentationRegistry.getInstrumentation().runOnMainSync {
+      runBlocking {
+        withTimeout(5000) {
+          val picker = Picker()
+          val host = Host()
+          val archive = request.copy(fileName = "notes.tar.zst", mediaType = "application/zstd")
+          val cancelled = async(start = CoroutineStart.UNDISPATCHED) {
+            archive.pickDocument(picker, host.lifecycle)
+          }
+          assertEquals(Intent.ACTION_CREATE_DOCUMENT, picker.intent.action)
+          assertTrue(picker.intent.hasCategory(Intent.CATEGORY_OPENABLE))
+          assertEquals(archive.mediaType, picker.intent.type)
+          assertEquals(archive.fileName, picker.intent.getStringExtra(Intent.EXTRA_TITLE))
+          picker.dispatchResult(picker.code, Activity.RESULT_CANCELED, null)
+          assertNull(cancelled.await())
+
+          val invalid = async(start = CoroutineStart.UNDISPATCHED) {
+            runCatching { archive.pickDocument(picker, host.lifecycle) }
+          }
+          val result = Intent().setData(Uri.fromFile(folder.newFile()))
+          picker.dispatchResult(picker.code, Activity.RESULT_OK, result)
+          assertTrue(invalid.await().exceptionOrNull() is IOException)
+          assertEquals(0, host.lifecycle.observerCount)
+        }
+      }
+    }
   }
 }

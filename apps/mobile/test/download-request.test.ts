@@ -13,7 +13,12 @@ import {
   temporaryFolder,
   TestPlatform,
 } from "../../server/test/harness.ts";
-import { downloadRequest, Progress, Result } from "../src/download-request.ts";
+import {
+  canRetry,
+  downloadRequest,
+  Progress,
+  Result,
+} from "../src/download-request.ts";
 
 it.effect(
   "downloads the selected archive even after its alias points at a new file",
@@ -63,4 +68,13 @@ it("accepts only known progress stages and native results", () => {
   assert.isFalse(Schema.is(Progress)({ ...event, bytes: -1 }));
   assert.isFalse(Schema.is(Progress)({ ...event, stage: "install" }));
   assert.isFalse(Schema.is(Result)("unknown"));
+});
+
+it("offers another attempt for transfer, storage and verification failures", () => {
+  assert.deepStrictEqual(Result.literals.filter(canRetry), [
+    "mismatch",
+    "full",
+    "saveFailed",
+    "failed",
+  ]);
 });

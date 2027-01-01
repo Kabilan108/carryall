@@ -10,8 +10,12 @@ internal class DownloadCache(root: File) {
   private val incoming = File(root, "carryall-incoming")
   private val outgoing = File(root, "carryall-outgoing")
 
+  private fun discardParts() {
+    incoming.listFiles()?.forEach { if (it.isFile && it.extension == "part") it.delete() }
+  }
+
   suspend fun clean() = lock.withLock {
-    incoming.listFiles()?.forEach { it.delete() }
+    discardParts()
     prune(0, 0)
   }
 
@@ -37,6 +41,7 @@ internal class DownloadCache(root: File) {
     handoff: suspend (File) -> Boolean,
   ): Boolean = lock.withLock {
     incoming.mkdirs()
+    discardParts()
     val required = download.request.size.toLong()
     if (required > incoming.usableSpace) {
       for (dir in outgoing.listFiles().orEmpty().sortedBy { it.lastModified() }) {

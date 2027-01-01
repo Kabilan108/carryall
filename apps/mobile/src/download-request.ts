@@ -43,3 +43,9 @@ export const Result = Schema.Literals([
   "saveFailed",
   "failed",
 ]);
+
+export const canRetry = (result: typeof Result.Type) =>
+  result === "failed" ||
+  result === "mismatch" ||
+  result === "full" ||
+  result === "saveFailed";

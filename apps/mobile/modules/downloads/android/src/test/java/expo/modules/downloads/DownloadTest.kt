@@ -3,6 +3,7 @@ package expo.modules.downloads
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.util.concurrent.CountDownLatch
@@ -173,6 +174,38 @@ class DownloadTest {
     assertTrue(saving.beginHandoff())
     saving.cancel()
     assertFalse(saving.cancelled)
+  }
+
+  @Test fun propagatesDocumentOpenAndWriteFailuresWithoutDeletingTheDestination() {
+    val download = Download(base.copy(mode = "save"))
+    val source = folder.newFile().apply { writeText("abc") }
+    val existing = folder.newFile().apply { writeText("prior contents") }
+    for (error in listOf(IllegalArgumentException(), UnsupportedOperationException(), null)) {
+      assertThrows(IOException::class.java) {
+        download.writeDocument(source, {}) { if (error == null) null else throw error }
+      }
+    }
+    val interrupted = object : OutputStream() {
+      private val stream = existing.outputStream()
+      override fun write(value: Int) {
+        if (existing.length() > 0) throw IOException("ENOSPC")
+        stream.write(value)
+      }
+      override fun close() = stream.close()
+    }
+    assertThrows(IOException::class.java) { download.writeDocument(source, {}) { interrupted } }
+    assertEquals("a", existing.readText())
+    assertEquals("abc", source.readText())
+  }
+
+  @Test fun firstDeliveryCleansOrphanedPartsWithoutWaitingForStartup() {
+    val incoming = folder.newFolder("carryall-incoming")
+    val stale = incoming.resolve("download123.part").apply { writeText("old") }
+    assertTrue(serve("200 OK\r\nContent-Length: 3\r\n\r\nabc", base.copy(mode = "save")) {
+      assertFalse(stale.exists())
+      assertEquals(it, incoming.listFiles()?.single())
+      true
+    })
   }
 
   @Test fun cancellationInterruptsBlockedReadsAndRemovesPartialData() {

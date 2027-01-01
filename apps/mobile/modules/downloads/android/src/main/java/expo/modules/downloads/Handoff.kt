@@ -7,11 +7,16 @@ import android.content.Intent
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
+import androidx.activity.result.ActivityResult
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.FileProvider
-import expo.modules.kotlin.activityresult.AppContextActivityResultContract
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import java.io.File
 import java.io.IOException
-import java.io.Serializable
+import java.util.UUID
+import kotlinx.coroutines.CompletableDeferred
 
 class DownloadProvider : FileProvider() {
   override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor? {
@@ -36,24 +41,42 @@ internal fun DownloadRequest.outgoing(context: Context, file: File): Intent {
   return intent
 }
 
-internal data class Destination(val name: String, val type: String) : Serializable
-
-internal object CreateDocument : AppContextActivityResultContract<Destination, Uri?> {
-  override fun createIntent(context: Context, input: Destination) =
-    Intent(Intent.ACTION_CREATE_DOCUMENT)
-      .addCategory(Intent.CATEGORY_OPENABLE)
-      .setType(input.type)
-      .putExtra(Intent.EXTRA_TITLE, input.name)
-
-  override fun parseResult(input: Destination, resultCode: Int, intent: Intent?): Uri? =
-    intent?.data?.takeIf { resultCode == Activity.RESULT_OK && it.scheme == "content" }
+internal suspend fun DownloadRequest.pickDocument(
+  registry: ActivityResultRegistry,
+  lifecycle: Lifecycle,
+): Uri? {
+  if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+    throw IOException("No active window to choose a destination")
+  }
+  val result = CompletableDeferred<ActivityResult?>()
+  val observer = LifecycleEventObserver { _, event ->
+    if (event == Lifecycle.Event.ON_DESTROY) result.complete(null)
+  }
+  val launcher = registry.register(
+    "carryall-save-${UUID.randomUUID()}",
+    ActivityResultContracts.StartActivityForResult(),
+  ) { result.complete(it) }
+  try {
+    lifecycle.addObserver(observer)
+    launcher.launch(
+      Intent(Intent.ACTION_CREATE_DOCUMENT)
+        .addCategory(Intent.CATEGORY_OPENABLE)
+        .setType(mediaType)
+        .putExtra(Intent.EXTRA_TITLE, fileName)
+    )
+    val picked = result.await() ?: return null
+    if (picked.resultCode == Activity.RESULT_CANCELED) return null
+    return picked.data?.data?.takeIf { picked.resultCode == Activity.RESULT_OK && it.scheme == "content" }
+      ?: throw IOException("Invalid document result")
+  } finally {
+    lifecycle.removeObserver(observer)
+    launcher.unregister()
+  }
 }
 
 internal fun Download.save(context: Context, file: File, uri: Uri, progress: (Long) -> Unit) {
-  progress(0)
-  if (!DocumentsContract.isDocumentUri(context, uri)) throw IOException("Invalid destination")
-  file.inputStream().use { input ->
-    val stream = context.contentResolver.openOutputStream(uri, "wt") ?: throw IOException()
-    stream.use { copy(input, it, progress) }
+  writeDocument(file, progress) {
+    if (!DocumentsContract.isDocumentUri(context, uri)) throw IOException("Invalid destination")
+    context.contentResolver.openOutputStream(uri, "wt")
   }
 }

@@ -2,8 +2,7 @@ package expo.modules.downloads
 
 import android.content.ActivityNotFoundException
 import android.content.Intent
-import android.net.Uri
-import expo.modules.kotlin.activityresult.AppContextActivityResultLauncher
+import androidx.activity.ComponentActivity
 import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.modules.Module
@@ -17,16 +16,11 @@ import kotlinx.coroutines.withContext
 class CarryallDownloadsModule : Module() {
   private val context
     get() = appContext.reactContext?.applicationContext ?: throw Exceptions.ReactContextLost()
-  private lateinit var picker: AppContextActivityResultLauncher<Destination, Uri?>
   @Volatile private var active: Download? = null
 
   override fun definition() = ModuleDefinition {
     Name("CarryallDownloads")
     Events("onProgress")
-
-    RegisterActivityContracts {
-      picker = registerForActivityResult(CreateDocument)
-    }
 
     OnCreate {
       val root = context.cacheDir
@@ -66,11 +60,13 @@ class CarryallDownloadsModule : Module() {
     try {
       val done = DownloadCache(context.cacheDir).deliver(download, { progress("download", it) }) { file ->
         if (request.mode == "save") {
+          saving = true
           val uri = withContext(Dispatchers.Main) {
             if (!download.beginHandoff()) return@withContext null
-            picker.launch(Destination(request.fileName, request.mediaType))
+            val activity = appContext.currentActivity as? ComponentActivity
+              ?: throw IOException("No activity to choose a destination")
+            request.pickDocument(activity.activityResultRegistry, activity.lifecycle)
           } ?: return@deliver false
-          saving = true
           download.save(context, file, uri) { progress("save", it) }
           true
         } else {
@@ -79,9 +75,9 @@ class CarryallDownloadsModule : Module() {
       }
       return if (done) "done" else "cancelled"
     } catch (_: ActivityNotFoundException) {
-      return "noApp"
+      return if (saving) "saveFailed" else "noApp"
     } catch (_: Mismatch) {
-      return "mismatch"
+      return if (saving) "saveFailed" else "mismatch"
     } catch (error: HttpFailure) {
       return if (error.status == 404) "missing" else "failed"
     } catch (_: SecurityException) {
@@ -89,8 +85,8 @@ class CarryallDownloadsModule : Module() {
     } catch (error: IOException) {
       return when {
         download.cancelled -> "cancelled"
-        error is NoSpace || error.message?.contains("ENOSPC") == true -> "full"
         saving -> "saveFailed"
+        error is NoSpace || error.message?.contains("ENOSPC") == true -> "full"
         else -> "failed"
       }
     }

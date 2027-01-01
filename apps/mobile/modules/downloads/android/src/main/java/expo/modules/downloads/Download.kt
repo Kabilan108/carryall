@@ -84,6 +84,20 @@ internal class Download(val request: DownloadRequest) {
     }
   }
 
+  fun writeDocument(file: File, progress: (Long) -> Unit, open: () -> OutputStream?) {
+    progress(0)
+    file.inputStream().use { input ->
+      val stream = try {
+        open() ?: throw IOException("Cannot open document")
+      } catch (error: IllegalArgumentException) {
+        throw IOException(error)
+      } catch (error: UnsupportedOperationException) {
+        throw IOException(error)
+      }
+      stream.use { copy(input, it, progress) }
+    }
+  }
+
   fun copy(input: InputStream, output: OutputStream, progress: (Long) -> Unit, digest: MessageDigest? = null) {
     val buffer = ByteArray(64 * 1024)
     var previous = System.nanoTime()

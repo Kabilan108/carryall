@@ -16,7 +16,12 @@ import {
 } from "react-native";
 
 import type { DownloadMode } from "./download-request.ts";
-import { downloadRequest, Progress, Result } from "./download-request.ts";
+import {
+  canRetry,
+  downloadRequest,
+  Progress,
+  Result,
+} from "./download-request.ts";
 import { fonts, useTheme } from "./theme.ts";
 
 interface Downloads {
@@ -32,6 +37,8 @@ interface Downloads {
 
 const downloads = requireNativeModule<Downloads>("CarryallDownloads");
 
+let nextId = 0;
+
 const problems = {
   invalid: "This file has an invalid name or download address.",
   busy: "Another download is in progress.",
@@ -40,7 +47,8 @@ const problems = {
   mismatch: "The downloaded file didn’t match the selected version. Try again.",
   missing: "This version is no longer available.",
   full: "Free up space on this device and try again.",
-  saveFailed: "Couldn’t save the file. Check storage space and file access.",
+  saveFailed:
+    "Couldn’t save the file. Check the destination for an empty or incomplete copy before trying again.",
   failed: "Couldn’t download this file. Check your connection and try again.",
 };
 
@@ -55,20 +63,49 @@ const cancel = (id: number) => {
   );
 };
 
+const report = (
+  result: typeof Result.Type,
+  mode: DownloadMode,
+  retry: () => void
+) => {
+  if (result === "done" && mode === "save") {
+    ToastAndroid.show("File saved", ToastAndroid.SHORT);
+  } else if (result !== "done" && result !== "cancelled") {
+    Alert.alert(
+      "Carryall",
+      problems[result],
+      canRetry(result)
+        ? [
+            { text: "Close", style: "cancel" },
+            { text: "Try again", onPress: retry },
+          ]
+        : undefined
+    );
+  }
+};
+
 const DownloadProgress = ({ pending }: { readonly pending: Pending }) => {
   const c = useTheme();
   const { id, name, bytes, size, stage } = pending;
+  const [cancelling, setCancelling] = useState(false);
   const saving = stage === "save";
   const percent = size === 0 ? 0 : Math.round((bytes / size) * 100);
+  const label = saving ? "Saving" : "Downloading";
 
   const stop = () => {
-    if (!saving) {
+    if (!(saving || cancelling)) {
+      setCancelling(true);
       cancel(id);
     }
   };
 
   return (
-    <Modal transparent animationType="fade" onRequestClose={stop}>
+    <Modal
+      transparent
+      statusBarTranslucent
+      animationType="fade"
+      onRequestClose={stop}
+    >
       <View style={s.backdrop}>
         <View style={[s.scrim, { backgroundColor: c.page }]} />
         <View
@@ -77,8 +114,12 @@ const DownloadProgress = ({ pending }: { readonly pending: Pending }) => {
           <Text style={[s.name, { color: c.ink }]} numberOfLines={2}>
             {name}
           </Text>
-          <Text style={[s.label, { color: c.dim }]}>
-            {saving ? "Saving" : "Downloading"} · {sentLabel(bytes, size)}
+          <Text
+            accessibilityLiveRegion={cancelling ? "polite" : "none"}
+            style={[s.label, { color: c.dim }]}
+          >
+            {cancelling && !saving ? "Cancelling…" : label} ·{" "}
+            {sentLabel(bytes, size)}
           </Text>
           <View
             style={[s.track, { backgroundColor: c.well }]}
@@ -97,10 +138,13 @@ const DownloadProgress = ({ pending }: { readonly pending: Pending }) => {
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Cancel download"
+              disabled={cancelling}
               onPress={stop}
               style={[s.button, { backgroundColor: c.raise }]}
             >
-              <Text style={[s.label, { color: c.ink }]}>Cancel</Text>
+              <Text style={[s.label, { color: cancelling ? c.dim : c.ink }]}>
+                Cancel
+              </Text>
             </Pressable>
           )}
         </View>
@@ -111,10 +155,12 @@ const DownloadProgress = ({ pending }: { readonly pending: Pending }) => {
 
 export const useDownloads = ({ origin }: App) => {
   const active = useRef<number | null>(null);
-  const next = useRef(0);
+  const mounted = useRef(false);
   const [pending, setPending] = useState<Pending | null>(null);
 
   useEffect(() => {
+    mounted.current = true;
+
     const subscription = downloads.addListener("onProgress", (event) => {
       if (Schema.is(Progress)(event)) {
         setPending((current) =>
@@ -126,6 +172,7 @@ export const useDownloads = ({ origin }: App) => {
     });
 
     return () => {
+      mounted.current = false;
       subscription.remove();
 
       if (active.current !== null) {
@@ -136,13 +183,17 @@ export const useDownloads = ({ origin }: App) => {
   }, []);
 
   const onAction = useCallback(
-    (mode: DownloadMode, entry: Entry) => {
-      if (active.current !== null || entry.item.kind === "link") {
+    function attempt(mode: DownloadMode, entry: Entry) {
+      if (
+        !mounted.current ||
+        active.current !== null ||
+        entry.item.kind === "link"
+      ) {
         return;
       }
 
-      next.current += 1;
-      const id = next.current;
+      nextId += 1;
+      const id = nextId;
       active.current = id;
       setPending({
         id,
@@ -167,11 +218,9 @@ export const useDownloads = ({ origin }: App) => {
               active.current = null;
               setPending(null);
 
-              if (result === "done" && mode === "save") {
-                ToastAndroid.show("File saved", ToastAndroid.SHORT);
-              } else if (result !== "done" && result !== "cancelled") {
-                Alert.alert("Carryall", problems[result]);
-              }
+              report(result, mode, () => {
+                attempt(mode, entry);
+              });
             })
           )
         )
@@ -182,7 +231,7 @@ export const useDownloads = ({ origin }: App) => {
 
   return {
     onAction,
-    overlay: pending && <DownloadProgress pending={pending} />,
+    overlay: pending && <DownloadProgress key={pending.id} pending={pending} />,
   };
 };
 
