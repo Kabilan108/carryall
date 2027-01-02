@@ -14,7 +14,7 @@ let
 in
 stdenvNoCC.mkDerivation (finalAttrs: {
   pname = "carry";
-  version = "0.1.0";
+  version = "0.1.1";
   src = callPackage ./source.nix { };
 
   nativeBuildInputs = [

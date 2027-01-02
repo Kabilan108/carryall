@@ -343,7 +343,9 @@ const make = Effect.gen(function* make() {
       );
 
       writer.stop = Effect.suspend(() => {
-        outcome.ending = "displaced";
+        if (outcome.ending !== "oversize") {
+          outcome.ending = "displaced";
+        }
 
         return cancel;
       });
@@ -508,8 +510,10 @@ const make = Effect.gen(function* make() {
           yield* createFile(id);
         }
 
+        const { hashed } = writer;
+        writer.hashed = nothingHashed();
         const syncing = yield* startSync(id, writer);
-        const sha256 = yield* blobs.hash(id, writer.hashed);
+        const sha256 = yield* blobs.hash(id, hashed);
         yield* Effect.orDie(Fiber.join(syncing));
         writer.syncing = null;
 

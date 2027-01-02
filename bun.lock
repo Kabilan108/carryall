@@ -22,7 +22,7 @@
     },
     "apps/cli": {
       "name": "@carryall/cli",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "bin": {
         "carry": "./src/main.ts",
       },
@@ -72,7 +72,7 @@
     },
     "apps/server": {
       "name": "@carryall/server",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "dependencies": {
         "@carryall/contracts": "workspace:*",
         "@effect/platform-bun": "catalog:",
@@ -86,7 +86,7 @@
     },
     "apps/web": {
       "name": "@carryall/web",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "dependencies": {
         "@carryall/client": "workspace:*",
         "@carryall/contracts": "workspace:*",
@@ -111,7 +111,7 @@
     },
     "packages/client": {
       "name": "@carryall/client",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "dependencies": {
         "@carryall/contracts": "workspace:*",
         "effect": "catalog:",
@@ -119,7 +119,7 @@
     },
     "packages/contracts": {
       "name": "@carryall/contracts",
-      "version": "0.1.0",
+      "version": "0.1.1",
       "dependencies": {
         "effect": "catalog:",
       },

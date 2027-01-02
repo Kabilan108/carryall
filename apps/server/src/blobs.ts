@@ -91,11 +91,16 @@ const make = Effect.gen(function* make() {
 
   const place = Effect.fn("Blobs.place")(function* place(
     id: UploadId,
-    sha256: Sha256
+    sha256: Sha256,
+    isUsed: boolean
   ) {
     const target = blobPath(sha256);
 
     const folder = path.dirname(target);
+
+    if (!isUsed) {
+      yield* fs.remove(target, { force: true });
+    }
 
     if (!(yield* fs.exists(target))) {
       yield* fs.makeDirectory(folder, { recursive: true });

@@ -460,6 +460,60 @@ describe("a failing drive", () => {
       }).pipe(Effect.provide(TestPlatform))
   );
 
+  it.effect.each(["the same", "the same, after failing twice,", "another"])(
+    "never trusts a file left behind by a failed finish, %s upload",
+    (next) =>
+      Effect.gen(function* test() {
+        const folder = yield* temporaryFolder;
+        const fs = yield* FileSystem.FileSystem;
+        let opens = true;
+
+        yield* Effect.gen(function* fail() {
+          const uploads = yield* Uploads;
+          const blobs = yield* Blobs;
+          const left = yield* create(3);
+          yield* send(left.id, "abc");
+
+          assert.isTrue(
+            Exit.hasDies(yield* Effect.exit(uploads.finish(left.id, null)))
+          );
+
+          if (next.includes("twice")) {
+            opens = false;
+
+            assert.isTrue(
+              Exit.hasDies(yield* Effect.exit(uploads.finish(left.id, null)))
+            );
+
+            opens = true;
+          }
+
+          yield* fs.writeFileString(blobs.blobPath(sha256("abc")), "xbc");
+
+          if (next !== "another") {
+            const failure = yield* Effect.flip(
+              uploads.finish(left.id, sha256("abc"))
+            );
+
+            assert.strictEqual(failure._tag, "HashMismatch");
+          }
+
+          const { id } = yield* create(3);
+          yield* send(id, "abc");
+          const { version } = yield* uploads.finish(id, sha256("abc"));
+          assert.strictEqual(yield* contentsOf(version.sha256), "abc");
+        }).pipe(
+          Effect.provide(
+            uploadsOn(folder, {
+              beforeOpening: (flag) =>
+                !opens && flag === "r+" ? broken : Effect.void,
+              syncAt: firstSyncIn(`${folder}/blobs/`, broken),
+            })
+          )
+        );
+      }).pipe(Effect.provide(TestPlatform))
+  );
+
   it.effect("doesn't hold up an empty file", () =>
     Effect.gen(function* test() {
       const folder = yield* temporaryFolder;
@@ -566,6 +620,76 @@ describe("a failing drive", () => {
         const { version } = yield* uploads.finish(id, null);
         assert.strictEqual(version.sha256, sha256("12345"));
       }).pipe(Effect.provide(uploadsOn(folder)));
+    }).pipe(Effect.provide(TestPlatform))
+  );
+});
+
+describe("contents that are already stored", () => {
+  it.effect("stay in place when they are uploaded again", () =>
+    Effect.gen(function* test() {
+      const folder = yield* temporaryFolder;
+      const fs = yield* FileSystem.FileSystem;
+
+      yield* Effect.gen(function* twice() {
+        const uploads = yield* Uploads;
+        const blobs = yield* Blobs;
+        const path = blobs.blobPath(sha256("abc"));
+
+        const upload = Effect.gen(function* upload() {
+          const { id } = yield* create(3);
+          yield* send(id, "abc");
+          yield* uploads.finish(id, null);
+
+          return (yield* fs.stat(path)).ino;
+        });
+
+        assert.deepStrictEqual(yield* upload, yield* upload);
+      }).pipe(Effect.provide(uploadsOn(folder)));
+    }).pipe(Effect.provide(TestPlatform))
+  );
+});
+
+describe("two writers on one upload", () => {
+  it.effect("keep none of the bytes of one that sent too many", () =>
+    Effect.gen(function* test() {
+      const folder = yield* temporaryFolder;
+      const writing = yield* Deferred.make<boolean>();
+      const ready = yield* Deferred.make<boolean>();
+
+      yield* Effect.gen(function* race() {
+        const uploads = yield* Uploads;
+        const { id } = yield* create(5);
+
+        const tooLong = yield* Stream.toReadableStreamEffect(
+          Stream.make(bytes("abc"), bytes("def"))
+        );
+
+        const first = yield* send(id, tooLong).pipe(
+          Effect.flip,
+          Effect.forkChild
+        );
+
+        yield* Deferred.await(writing);
+        const second = yield* Effect.forkChild(send(id, "12345"));
+        yield* Effect.promise(() => Bun.sleep(100));
+        yield* Deferred.succeed(ready, true);
+
+        assert.strictEqual((yield* Fiber.join(first))._tag, "Refused");
+        assert.strictEqual((yield* Fiber.join(second)).offset, 5);
+
+        const { version } = yield* uploads.finish(id, null);
+        assert.strictEqual(yield* contentsOf(version.sha256), "12345");
+      }).pipe(
+        Effect.provide(
+          uploadsOn(folder, {
+            writeAll: (real) => (contents) =>
+              Deferred.succeed(writing, true).pipe(
+                Effect.andThen(Deferred.await(ready)),
+                Effect.andThen(real(contents))
+              ),
+          })
+        )
+      );
     }).pipe(Effect.provide(TestPlatform))
   );
 });
