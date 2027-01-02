@@ -232,16 +232,20 @@ class TransferStoreTest {
 
   @Test fun discardDeletesOnlyOneDraftBatchAndNotifiesOnce() {
     TransferStore(folder.root).use { store ->
-      store.stage(listOf(Source.text("one"), Source.text("two")))
+      assertFalse(store.hasDrafts())
+      val batch = store.stage(listOf(Source.text("one"), Source.text("two")))
       val drafts = store.list()
+      assertEquals(listOf(batch, batch), drafts.map { it["batch"] })
       store.stage(listOf(Source.text("separate")))
       val remaining = store.list().last()
       val revision = store.changes.value
-      store.discard(drafts.first()["batch"] as String)
+      store.discard(batch)
       assertEquals(revision + 1, store.changes.value)
+      assertTrue(store.hasDrafts())
       assertEquals(listOf(remaining), store.list())
       drafts.forEach { assertFalse(File(folder.root, "sources/" + it["id"]).exists()) }
       store.enqueue(listOf(remaining["id"] as String), "queued")
+      assertFalse(store.hasDrafts())
       store.discard(remaining["batch"] as String)
       assertEquals("queued", store.list().single()["state"])
       assertTrue(File(folder.root, "sources/" + remaining["id"]).exists())
