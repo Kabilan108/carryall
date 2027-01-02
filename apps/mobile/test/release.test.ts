@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import { ConfigProvider, Effect, Schema } from "effect";
-import { ChildProcess } from "effect/process";
+import { Command } from "effect/cli";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { tryLock } from "../../server/dev/main.ts";
 import { temporaryFolder, TestPlatform } from "../../server/test/harness.ts";
@@ -12,6 +13,7 @@ import {
   matchesApk,
   matchesManifest,
   matchesOrigin,
+  release,
 } from "../scripts/release.ts";
 
 const preview = {
@@ -27,6 +29,38 @@ const production = {
 } as const;
 
 const valid = Schema.is(Release);
+
+const attempt = Effect.fnUntraced(function* attempt(
+  build: typeof Release.Type,
+  ...flags: string[]
+) {
+  const started: string[] = [];
+
+  const spawner = ChildProcessSpawner.make((command) =>
+    Effect.sync(() => {
+      started.push(
+        ChildProcess.isStandardCommand(command) ? command.command : "pipe"
+      );
+    }).pipe(Effect.andThen(Effect.die("Stopped at the first process.")))
+  );
+
+  const exit = yield* Command.runWith(release, { version: "test" })([
+    "--variant",
+    build.APP_VARIANT,
+    "--origin",
+    build.EXPO_PUBLIC_CARRYALL_URL,
+    "--code",
+    build.ANDROID_VERSION_CODE,
+    "--abi",
+    "x86_64",
+    ...flags,
+  ]).pipe(
+    Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+    Effect.exit
+  );
+
+  return { started, outcome: String(exit) };
+});
 
 const overrides = {
   __EXPO_EAGER_BUNDLE_OPTIONS: "stale",
@@ -72,6 +106,34 @@ describe("Android releases", () => {
       );
     }
   });
+
+  it.effect("refuses a production build without --confirm-live", () =>
+    Effect.gen(function* test() {
+      for (const flags of [[], ["--confirm-live=false"]]) {
+        const { started, outcome } = yield* attempt(production, ...flags);
+        assert.deepStrictEqual(started, []);
+        assert.match(outcome, /Add --confirm-live only when/u);
+      }
+    }).pipe(Effect.provide(TestPlatform))
+  );
+
+  it.effect("refuses --confirm-live on a preview build", () =>
+    Effect.gen(function* test() {
+      const { started, outcome } = yield* attempt(preview, "--confirm-live");
+      assert.deepStrictEqual(started, []);
+      assert.match(outcome, /Remove --confirm-live/u);
+    }).pipe(Effect.provide(TestPlatform))
+  );
+
+  it.effect("goes on to the build lock once the flags agree", () =>
+    Effect.gen(function* test() {
+      const live = yield* attempt(production, "--confirm-live");
+      assert.deepStrictEqual(live.started, ["flock"]);
+
+      const testing = yield* attempt(preview);
+      assert.deepStrictEqual(testing.started, ["flock"]);
+    }).pipe(Effect.provide(TestPlatform))
+  );
 
   it("requires an explicit decimal version code for each release", () => {
     for (const build of [preview, production]) {

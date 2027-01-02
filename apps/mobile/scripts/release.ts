@@ -186,15 +186,38 @@ const verify = Effect.fnUntraced(function* verify(
   return yield* Effect.void;
 });
 
-const release = Command.make(
+export const release = Command.make(
   "release",
   {
     variant: Flag.Literals("variant", ["preview", "production"]),
     origin: Flag.String("origin"),
     code: Flag.String("code"),
     abi: Flag.Literals("abi", ["arm64-v8a", "x86_64", "both"]),
+    confirmLive: Flag.Boolean("confirm-live").pipe(
+      Flag.withDescription("Confirm a build for the live Carryall app"),
+      Flag.withDefault(false)
+    ),
   },
-  Effect.fn("release")(function* assemble({ variant, origin, code, abi }) {
+  Effect.fn("release")(function* assemble({
+    variant,
+    origin,
+    code,
+    abi,
+    confirmLive,
+  }) {
+    if (variant === "production" && !confirmLive) {
+      return yield* new CannotStart({
+        message:
+          "Production builds target the live Carryall app. Use --variant preview for testing. Add --confirm-live only when the user asked for a production release.",
+      });
+    }
+
+    if (variant === "preview" && confirmLive) {
+      return yield* new CannotStart({
+        message: "Remove --confirm-live. It is only for --variant production.",
+      });
+    }
+
     const build = yield* Schema.decodeEffect(Release)({
       APP_VARIANT: variant,
       EXPO_PUBLIC_CARRYALL_URL: origin,
@@ -263,6 +286,8 @@ const release = Command.make(
     yield* Console.log(`Test only. Sign outside the project shell before distribution.
 ${variant} 0.1.${code} (${abi}) ${origin}
 ${output}`);
+
+    return yield* Effect.void;
   }, Effect.scoped)
 );
 

@@ -23,6 +23,16 @@ There are no barrel files. Import `@carryall/client/api`, not `@carryall/client`
 
 Run through the dev shell: `direnv exec . bun run check` (typecheck, lint, test), or `typecheck`, `lint`, `test`, `fix` alone.
 
+## Android installs
+
+Read `docs/android-release.md` before building a release APK or putting any build on a phone. Each app has its own package and data.
+
+- **Carryall Dev** goes on an emulator, for everyday work and automated checks.
+- **Carryall Preview** goes on the user's own phone. "Try it on my phone" always means Preview.
+- **Carryall** is the live app. Build or publish it only when the user explicitly asks for a production release. That request is what `--confirm-live` confirms.
+
+Feature testing leaves the installed Carryall app, its data and the live `carryall-app` alias untouched.
+
 ## Try it in a worktree
 
 Use a worktree for each change. T3 Code sets up the ones it makes. In any other, run `direnv allow && direnv exec . bun install` first.

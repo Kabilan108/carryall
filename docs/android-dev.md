@@ -1,5 +1,7 @@
 # Android development
 
+Carryall Dev belongs on an emulator. To try a feature on the user's own phone, build [Carryall Preview](android-release.md#preview-on-the-users-phone) instead. It runs without Metro and keeps its own data. Neither replaces the installed Carryall app.
+
 Run these commands from a worktree root on x86-64 Linux. T3 installs the workspace dependencies when it creates a worktree. For a manual checkout, run `direnv allow && direnv exec . bun install --frozen-lockfile` first.
 
 ## Emulator
@@ -14,15 +16,15 @@ Leave the terminal open. Install the printed APK on that emulator if the build c
 
 The default emulator build targets `x86_64`. Use `--abi arm64-v8a` for an ARM emulator. Only the selected emulator gets `adb reverse` rules for Metro and the loopback API. The server sees an ordinary loopback caller. The launcher refuses to take over an existing reverse rule or an emulator another worktree is using.
 
-## Phone on Tailscale
+## Development phone on Tailscale
 
-Connect the development host and phone to the tailnet. Run **Dev Android** in T3 or use the command below.
+Use this only with a phone set aside for development. Connect it and the development host to the tailnet. Run **Dev Android** in T3 or use the command below.
 
 ```sh
 direnv exec . bun run dev:android
 ```
 
-This builds for `arm64-v8a`. Use a development device with Carryall Dev installed and open the printed link. The app uses the same Tailscale address and caller checks as the checkout's web page. Metro listens on loopback and the launcher forwards connections only from the host's Tailscale address. Phone mode stops if that address is unavailable.
+This builds for `arm64-v8a`. Install Carryall Dev if needed and open the printed link. The app uses the same Tailscale address and caller checks as the checkout's web page. Metro listens on loopback and the launcher forwards connections only from the host's Tailscale address. Phone mode stops if that address is unavailable.
 
 ## Running two checkouts
 
@@ -47,7 +49,7 @@ Press Ctrl+C to stop Metro and remove the reverse rules the launcher added. A se
 
 JavaScript and TypeScript edits use Metro's Fast Refresh. Restart the launcher after changing native code, native dependencies or app configuration. The Android Nix shell supplies the SDK and JDK. Worktrees share a debug APK under `$XDG_CACHE_HOME/carryall/android` or `~/.cache/carryall/android` when the Expo native fingerprint, build script, toolchain and CPU architecture match. Concurrent requests for the same build wait for one completed APK.
 
-A cache miss runs a clean Expo prebuild and Gradle's `:app:assembleDebug` with `APP_VARIANT=development`. Put native changes in `apps/mobile/modules` or the Expo configuration. Prebuild replaces `apps/mobile/android`. Carryall Dev uses package `dev.kabilan.carryall.dev`. Keep these APKs off the release alias.
+A cache miss runs a clean Expo prebuild and Gradle's `:app:assembleDebug` with `APP_VARIANT=development`. Put native changes in `apps/mobile/modules` or the Expo configuration. Prebuild replaces `apps/mobile/android`. Carryall Dev uses package `dev.kabilan.carryall.dev`. Keep these APKs off the live `carryall-app` alias.
 
 ## Checking transfers
 

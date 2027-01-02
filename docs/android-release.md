@@ -1,5 +1,17 @@
 # Android release builds
 
+## Which app to build
+
+| App | Package | Where it runs | When |
+| --- | --- | --- | --- |
+| Carryall Dev | `dev.kabilan.carryall.dev` | Emulator | Everyday work and automated checks. See [Android development](android-dev.md). |
+| Carryall Preview | `dev.kabilan.carryall.preview` | The user's own phone, or an emulator | The default for trying a feature on the phone |
+| Carryall | `dev.kabilan.carryall` | The user's own phone | Only when the user explicitly asks for a production release |
+
+Android keeps the three apps and their data separate, so installing Preview leaves Carryall alone. A request to test, try or install a feature means Preview. Ask before treating anything less explicit as a production request.
+
+## Running the builder
+
 Run the builder from a worktree root on x86-64 Linux. Use the [Android development setup](android-dev.md) for dependencies. Stop `dev:android` in this checkout first. The builder takes the same lock and replaces `apps/mobile/android`. A separate `bun run dev` can keep serving the checkout's data.
 
 ## Preview
@@ -11,18 +23,58 @@ direnv exec "$PWD" nix develop .#android -c bun --no-env-file apps/mobile/script
   --variant preview --origin http://127.0.0.1:9401 --code 1 --abi x86_64
 ```
 
-Carryall Preview uses package `dev.kabilan.carryall.preview` and scheme `carryall-preview`. Its data stays separate from Carryall Dev and Carryall. Preview accepts HTTP or HTTPS on `127.0.0.1`, `localhost` or a Tailscale IPv4 address with an explicit non-default port. Use only isolated development servers for preview.
+Carryall Preview uses scheme `carryall-preview`. Preview accepts HTTP or HTTPS on `127.0.0.1`, `localhost` or a Tailscale IPv4 address with an explicit non-default port. Use only isolated development servers for preview. The builder can't tell a development server from the live one by its address, so check that the origin is the one `bun run dev` printed.
+
+## Preview on the user's phone
+
+Every branch shares the one installed Preview. Keep its package name, so a build from another branch updates it in place.
+
+Before building:
+
+1. Find the origin and version code of the installed Preview. Choose a higher code.
+2. Reuse that origin and keep its server running with the same `.data`. Don't use `--fresh` or remove that worktree while Preview depends on it. Queued uploads only go to the server they were made for.
+3. If the origin has to change, ask the user to finish or cancel Preview's queued uploads first.
+
+Build with `--abi arm64-v8a` and the server's Tailscale address. Before handing over the APK, confirm all four:
+
+- **Label.** `aapt dump badging` shows `Carryall Preview`.
+- **Package.** The same output shows `dev.kabilan.carryall.preview` and the new version code.
+- **Certificate.** `apksigner verify --print-certs` shows the same SHA-256 as the installed Preview. If it differs, stop and ask. Uninstalling Preview to get past it deletes its data and queue.
+- **Origin.** The builder's success output shows the development server's address.
+
+Copy the APK to `carryall-preview-<code>.apk` and send it as an ordinary file with the installed `carry`:
+
+```sh
+carry put carryall-preview-7.apk
+```
+
+Give the user the link. This only transfers a file, so leave out `--update` and `--as`. Android's installer should say Carryall Preview. If it says Carryall, cancel.
+
+If you install over ADB instead, select the phone by serial and install only this APK. Leave `dev.kabilan.carryall` alone: no install, uninstall, force-stop or data clearing.
+
+## Update drills
+
+To test the in-app update, publish to the `carryall-app` alias on an isolated development server. Use a Preview build with that server's origin on an emulator, then publish a second Preview build with a higher code. The updater needs the name `carryall-<code>.apk`, without `preview`.
+
+```sh
+CARRYALL_URL=http://127.0.0.1:9401 bun apps/cli/src/main.ts put \
+  --update carryall-app --keep carryall-8.apk
+```
+
+Set `CARRYALL_URL` on the command itself. A value inherited from the shell may be the live service, and this command would publish there.
 
 ## Production
 
-Carryall uses package `dev.kabilan.carryall` and scheme `carryall`. The example uses a reserved test hostname. For a real release, replace it with the service's HTTPS origin and choose the next version code. Keep synthetic builds off the release alias.
+Build this only after the user explicitly asks for a production release. `--confirm-live` records that request. The builder stops before it touches the checkout if the flag is missing here, or present on a preview build.
+
+Carryall uses scheme `carryall`. The example uses a reserved test hostname. For a real release, replace it with the service's HTTPS origin and choose the next version code. Keep synthetic builds off the release alias.
 
 ```sh
 direnv exec "$PWD" nix develop .#android -c bun --no-env-file apps/mobile/scripts/release.ts \
-  --variant production --origin https://carryall.example.test --code 42 --abi both
+  --variant production --confirm-live --origin https://carryall.example.test --code 42 --abi both
 ```
 
-Both commands require all four flags.
+Both commands require these four flags.
 
 - `--variant` sets `APP_VARIANT` to `preview` or `production`.
 - `--origin` sets `EXPO_PUBLIC_CARRYALL_URL`. Use a lowercase host, decimal IPv4 octets and no trailing slash. Omit the default port. Production rejects loopback.
@@ -51,10 +103,10 @@ apksigner verify --print-certs "$signed"
 aapt dump badging "$signed"
 ```
 
-Compare the certificate SHA-256 with the trusted release fingerprint. Confirm package `dev.kabilan.carryall`, version code `42`, version name `0.1.42` and the requested architectures. Keep development, preview and debug-signed builds off the `carryall-app` alias.
+Compare the certificate SHA-256 with the trusted release fingerprint. Confirm package `dev.kabilan.carryall`, version code `42`, version name `0.1.42` and the requested architectures. Keep development, preview and debug-signed builds off the live `carryall-app` alias.
 
 ## Update metadata
 
-Name the signed file `carryall-<versionCode>.apk` with no leading zero. When publishing a verified release, use `carry put --update carryall-app --keep carryall-42.apk` with the actual signed filename.
+Name the signed file `carryall-<versionCode>.apk` with no leading zero. When publishing a verified production release, use `carry put --update carryall-app --keep carryall-42.apk` with the actual signed filename.
 
 The version's filename carries the Android version code. Carryall's own version number counts uploads and can differ. A `HEAD /carryall-app/latest` response gives the filename in `Content-Disposition` and the signed file's quoted SHA-256 in `ETag`. Read both from the same response. Check the downloaded bytes against that hash, then verify the package, code and signing certificate before opening the installer.
