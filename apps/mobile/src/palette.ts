@@ -8,6 +8,7 @@ export interface Theme {
   readonly onAccent: string;
   readonly page: string;
   readonly panel: string;
+  readonly paper: string;
   readonly raise: string;
   readonly red: string;
   readonly selection: string;
@@ -27,6 +28,7 @@ export const black: Theme = {
   onAccent: "#000000",
   page: "#000000",
   panel: "#101010",
+  paper: "#242424",
   raise: "#242424",
   red: "#ff8078",
   selection: "#f5f5f555",
@@ -53,6 +55,7 @@ export const materialYou = (
     onAccent: pick("accent1", 100, 20),
     page: pick("neutral1", 98, 6),
     panel: pick("neutral1", 94, 12),
+    paper: pick("neutral1", 99, 25),
     raise: pick("accent2", 90, 25),
     red: light ? "#ba1a1a" : "#ffb4ab",
     selection: `${accent}55`,

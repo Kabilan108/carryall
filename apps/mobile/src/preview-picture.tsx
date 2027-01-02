@@ -7,7 +7,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { Image } from "expo-image";
 import { ChevronLeft, ChevronRight } from "lucide-react-native";
 import type { ReactNode } from "react";
-import { useEffect, useState } from "react";
+import { use, useEffect, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import {
   GestureDetector,
@@ -22,6 +22,7 @@ import Animated, {
   useSharedValue,
 } from "react-native-reanimated";
 
+import { PicturePull } from "./drawer-pull.ts";
 import { Action, Loading, Unavailable } from "./preview-controls.tsx";
 import { isVisible, isZoomed, pageMatch, resized } from "./preview-layout.ts";
 import { fonts, useTheme } from "./theme.ts";
@@ -106,11 +107,14 @@ const Zoomable = ({ box, label, pdf, uri }: ImageProps): ReactNode => {
   });
 
   const fingers = useSharedValue(2);
+  const pull = use(PicturePull);
+  const zoomed = pull?.zoomed;
 
   useAnimatedReaction(
     () => (isZoomed(scale.value) ? 1 : 2),
     (next) => {
       fingers.value = next;
+      zoomed?.set(next === 1);
     }
   );
 
@@ -132,7 +136,12 @@ const Zoomable = ({ box, label, pdf, uri }: ImageProps): ReactNode => {
     },
   });
 
-  const gesture = useSimultaneousGestures(pinch, pan, tap);
+  const gesture = useSimultaneousGestures(
+    pinch,
+    pan,
+    tap,
+    ...(pull ? [pull.pan] : [])
+  );
 
   const transform = useAnimatedStyle(() => ({
     transform: [

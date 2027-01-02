@@ -17,19 +17,52 @@ export const drawerPreview = ({
 export const afterPull = (
   expanded: boolean,
   distance: number,
-  velocity: number
+  velocity: number,
+  gap: number
 ): "dismiss" | "expand" | "preview" => {
   "worklet";
+  const rest = expanded ? "expand" : "preview";
 
-  if (distance > 72 || (distance > 8 && velocity > 600)) {
+  const flick =
+    Math.abs(distance) > 8 && Math.abs(velocity) > 600
+      ? Math.sign(velocity)
+      : 0;
+
+  if (flick !== 0 && flick !== Math.sign(distance)) {
+    return rest;
+  }
+
+  const past = expanded ? distance - gap : distance;
+
+  if (past > 72 || (past > 0 && flick > 0)) {
     return "dismiss";
   }
 
-  if (expanded || distance < -48 || (distance < -8 && velocity < -600)) {
-    return "expand";
+  if (expanded) {
+    return distance > 72 || flick > 0 ? "preview" : rest;
   }
 
-  return "preview";
+  return distance < -48 || flick < 0 ? "expand" : rest;
+};
+
+const launch = 0.72 / 0.32;
+
+export const closingTime = (distance: number, velocity: number): number => {
+  "worklet";
+
+  return velocity > 0
+    ? Math.min(220, Math.max(90, ((launch * distance) / velocity) * 1000))
+    : 220;
+};
+
+export const slack = 48;
+
+export const resist = (distance: number): number => {
+  "worklet";
+
+  return distance < 0
+    ? -slack * (1 - 1 / ((-distance * 0.55) / slack + 1))
+    : distance;
 };
 
 export const linkAddress = (item: Item): string | null => {

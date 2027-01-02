@@ -5,7 +5,7 @@ export const gutter = 16;
 
 export const gap = 10;
 
-interface Row {
+export interface GridRow {
   readonly index: number;
   readonly key: string;
   readonly length: number;
@@ -18,7 +18,7 @@ export const galleryLayout = (
   width: number,
   fontScale: number
 ) => {
-  const available = width - 2 * gutter - (groups.length > 1 ? 20 : 0);
+  const available = width - 2 * gutter;
 
   const columns = Math.max(
     1,
@@ -31,7 +31,7 @@ export const galleryLayout = (
   const stacked = available < 325 * fontScale;
   const headingHeight = Math.ceil(24 * fontScale) + 20;
 
-  const rows: Row[] = [];
+  const rows: GridRow[] = [];
   const headers: number[] = [];
   const offsets: number[] = [];
   let height = 0;
@@ -68,13 +68,14 @@ export const galleryLayout = (
 };
 
 export const dayAt = (offsets: readonly number[], position: number): number => {
+  "worklet";
   let low = 0;
   let high = offsets.length;
 
   while (high - low > 1) {
     const middle = Math.floor((high + low) / 2);
 
-    if (Array.getUnsafe(offsets, middle) > position) {
+    if ((offsets[middle] ?? 0) > position) {
       high = middle;
     } else {
       low = middle;

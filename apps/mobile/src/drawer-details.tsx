@@ -32,6 +32,7 @@ const Versions = ({ app, entry: { item, version } }: DetailsProps) => {
       horizontal
       showsHorizontalScrollIndicator={false}
       contentContainerStyle={styles.versions}
+      style={styles.bleed}
     >
       {newestFirst(item).map((each) => {
         const selected = each.number === version.number;
@@ -85,7 +86,7 @@ export const Details = ({ app, entry }: DetailsProps) => {
 
   return (
     <>
-      <View style={styles.row}>
+      <View style={[styles.row, styles.metadata]}>
         {metadata.map(([key, value]) => (
           <View accessible key={key} style={styles.flex}>
             <Text style={[styles.note, { color: c.dim }]}>{key}</Text>
@@ -155,6 +156,7 @@ export const Details = ({ app, entry }: DetailsProps) => {
 };
 
 const styles = StyleSheet.create({
+  bleed: { marginHorizontal: -16 },
   chip: {
     borderRadius: 12,
     borderWidth: 1,
@@ -171,8 +173,9 @@ const styles = StyleSheet.create({
     overflow: "hidden",
     gap: StyleSheet.hairlineWidth,
   },
+  metadata: { alignItems: "flex-start" },
   note: { fontFamily: fonts.regular, fontSize: 14 },
   row: { flexDirection: "row", alignItems: "center", gap: 8 },
   switch: { minHeight: 48 },
-  versions: { gap: 8 },
+  versions: { gap: 8, paddingHorizontal: 16 },
 });

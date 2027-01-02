@@ -30,6 +30,7 @@ import {
   TextInput,
   View,
 } from "react-native";
+import Animated from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import type { Job } from "./job.ts";
@@ -39,6 +40,8 @@ import {
   savedDestination,
   shareOptions,
 } from "./job.ts";
+import { useBottomInset } from "./keyboard.ts";
+import { rise } from "./motion.ts";
 import { fonts, useTheme } from "./theme.ts";
 import { cancel, listJobs, origin, Progress, transfers } from "./transfers.ts";
 
@@ -341,7 +344,7 @@ const ShareSheet = ({
   readonly finishEdit: () => void;
 }) => {
   const c = useTheme();
-  const insets = useSafeAreaInsets();
+  const bottom = useBottomInset();
   const editing = first.state === "failed";
   const { busy, run } = useAction();
   const choices = useChoices(app, first, batch.length === 1);
@@ -396,7 +399,7 @@ const ShareSheet = ({
   return (
     <Modal
       transparent
-      animationType="slide"
+      animationType="fade"
       statusBarTranslucent
       onRequestClose={close}
     >
@@ -410,13 +413,14 @@ const ShareSheet = ({
           onPress={close}
           disabled={busy}
         />
-        <View
+        <Animated.View
+          entering={rise}
           style={[
             s.sheet,
             {
               backgroundColor: c.panel,
               borderColor: c.line,
-              paddingBottom: insets.bottom + 10,
+              marginBottom: bottom + 10,
             },
           ]}
         >
@@ -425,9 +429,10 @@ const ShareSheet = ({
               {editing ? "Edit upload" : "Add to Carryall"}
             </Text>
             <Pressable
+              android_ripple={{ color: c.line }}
               onPress={close}
               disabled={busy}
-              style={s.icon}
+              style={[s.icon, s.close]}
               accessibilityRole="button"
               accessibilityLabel={editing ? "Close editor" : "Cancel share"}
             >
@@ -468,6 +473,7 @@ const ShareSheet = ({
           </ScrollView>
           <Pressable
             accessibilityRole="button"
+            android_ripple={{ color: c.dim }}
             style={[
               s.button,
               { backgroundColor: c.accent, opacity: blocked ? 0.45 : 1 },
@@ -480,7 +486,7 @@ const ShareSheet = ({
               {retrying ? "Retry" : action}
             </Text>
           </Pressable>
-        </View>
+        </Animated.View>
       </KeyboardAvoidingView>
     </Modal>
   );
@@ -519,10 +525,24 @@ const TransferRow = ({
           {job.problem ??
             (job.state === "queued" ? "Queued" : sentLabel(job.sent, job.size))}
         </Text>
+        {job.state !== "failed" && job.size > 0 && (
+          <View style={[s.track, { backgroundColor: c.line }]}>
+            <View
+              style={[
+                s.fill,
+                {
+                  backgroundColor: c.accent,
+                  transform: [{ scaleX: Math.min(1, job.sent / job.size) }],
+                },
+              ]}
+            />
+          </View>
+        )}
       </View>
       {job.state === "failed" && savedDestination(job)?.origin === origin && (
         <>
           <Pressable
+            android_ripple={{ color: c.line }}
             style={s.icon}
             disabled={busy}
             onPress={edit}
@@ -532,6 +552,7 @@ const TransferRow = ({
             <Pencil color={c.ink} size={18} />
           </Pressable>
           <Pressable
+            android_ripple={{ color: c.line }}
             style={s.icon}
             disabled={busy}
             onPress={retry}
@@ -543,6 +564,7 @@ const TransferRow = ({
         </>
       )}
       <Pressable
+        android_ripple={{ color: c.line }}
         style={s.icon}
         disabled={busy}
         onPress={() => {
@@ -615,7 +637,10 @@ export const ShareInbox = ({ app }: { readonly app: App }) => {
 };
 
 const s = StyleSheet.create({
+  close: { marginRight: -14 },
   flex: { flex: 1 },
+  fill: { height: 3, transformOrigin: "left" },
+  track: { borderRadius: 2, height: 3, marginTop: 6, overflow: "hidden" },
   backdrop: { flex: 1, justifyContent: "flex-end" },
   sheet: {
     borderRadius: 22,
@@ -623,6 +648,7 @@ const s = StyleSheet.create({
     margin: 10,
     paddingHorizontal: 16,
     paddingTop: 4,
+    paddingBottom: 16,
     gap: 4,
     maxHeight: "90%",
   },
@@ -632,7 +658,9 @@ const s = StyleSheet.create({
   icon: {
     alignItems: "center",
     justifyContent: "center",
-    width: 44,
+    borderRadius: 12,
+    overflow: "hidden",
+    width: 48,
     height: 48,
   },
   badge: {
@@ -652,11 +680,13 @@ const s = StyleSheet.create({
     borderRadius: 12,
     paddingHorizontal: 12,
     marginVertical: 6,
-    minHeight: 46,
+    minHeight: 48,
   },
   button: {
     borderRadius: 14,
-    minHeight: 48,
+    marginTop: 4,
+    minHeight: 50,
+    overflow: "hidden",
     alignItems: "center",
     justifyContent: "center",
     flexDirection: "row",
@@ -667,7 +697,9 @@ const s = StyleSheet.create({
     position: "absolute",
     left: 12,
     right: 12,
-    padding: 12,
+    paddingLeft: 14,
+    paddingRight: 4,
+    paddingVertical: 6,
     maxHeight: 180,
     borderWidth: 1,
     borderRadius: 18,

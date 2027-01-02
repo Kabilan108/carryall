@@ -157,17 +157,20 @@ const DownloadProgress = ({ pending }: { readonly pending: Pending }) => {
             accessibilityValue={{ min: 0, max: 100, now: percent }}
           >
             <View
-              style={{
-                backgroundColor: c.accent,
-                width: `${percent}%`,
-                height: 4,
-              }}
+              style={[
+                s.fill,
+                {
+                  backgroundColor: c.accent,
+                  transform: [{ scaleX: percent / 100 }],
+                },
+              ]}
             />
           </View>
           {!saving && (
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Cancel download"
+              android_ripple={{ color: c.line }}
               disabled={cancelling}
               onPress={stop}
               style={[s.button, { backgroundColor: c.raise }]}
@@ -308,6 +311,7 @@ const s = StyleSheet.create({
   },
   name: { fontFamily: fonts.bold, fontSize: 19 },
   label: { fontFamily: fonts.medium, fontSize: 16 },
+  fill: { height: 4, transformOrigin: "left" },
   track: { height: 4, borderRadius: 2, overflow: "hidden" },
   button: {
     alignItems: "center",
@@ -315,5 +319,6 @@ const s = StyleSheet.create({
     minHeight: 48,
     borderRadius: 14,
     marginTop: 6,
+    overflow: "hidden",
   },
 });

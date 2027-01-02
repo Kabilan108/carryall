@@ -59,7 +59,13 @@ const themes: readonly (readonly [string, Theme])[] = [
 describe("themes", () => {
   it.each(themes)("keeps %s readable", (_, theme) => {
     for (const text of ["ink", "dim", "red", "amber"] as const) {
-      for (const surface of ["page", "panel", "well", "raise"] as const) {
+      for (const surface of [
+        "page",
+        "panel",
+        "paper",
+        "well",
+        "raise",
+      ] as const) {
         assert.isAtLeast(
           contrast(theme[text], theme[surface]),
           4.5,

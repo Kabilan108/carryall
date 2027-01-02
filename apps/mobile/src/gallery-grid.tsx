@@ -33,7 +33,7 @@ import {
   Smartphone,
 } from "lucide-react-native";
 import type { ReactNode } from "react";
-import { useMemo, useRef, useState } from "react";
+import { memo, useCallback, useMemo, useState } from "react";
 import {
   FlatList,
   Keyboard,
@@ -43,12 +43,17 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
+import Animated, {
+  useAnimatedRef,
+  useAnimatedScrollHandler,
+  useSharedValue,
+} from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Device } from "./gallery-controls.tsx";
+import type { GridRow } from "./gallery-layout.ts";
 import { galleryLayout, gap, gutter } from "./gallery-layout.ts";
-import type { ScrubberRef } from "./gallery-scrubber.tsx";
-import { Scrubber } from "./gallery-scrubber.tsx";
+import { rest, Scrubber, wake } from "./gallery-scrubber.tsx";
 import { fonts, useTheme } from "./theme.ts";
 
 const fileIcons: Readonly<Record<FileType, LucideIcon>> = {
@@ -83,7 +88,7 @@ const Sheet = ({
     <Text
       allowFontScaling={false}
       numberOfLines={10}
-      style={[styles.sheet, { backgroundColor: theme.raise, color: theme.ink }]}
+      style={[styles.sheet, { backgroundColor: theme.paper, color: theme.ink }]}
     >
       {text}
     </Text>
@@ -165,7 +170,11 @@ const Result = ({
       <View style={styles.summary}>
         <View
           importantForAccessibility="no-hide-descendants"
-          style={[styles.picture, styles.preview, { backgroundColor: c.well }]}
+          style={[
+            styles.picture,
+            styles.preview,
+            { backgroundColor: c.well, borderColor: c.line },
+          ]}
         >
           <Picture app={app} entry={entry} />
         </View>
@@ -197,63 +206,76 @@ const Result = ({
   );
 };
 
-const Tile = ({
-  app,
-  entry,
-  width,
-  height,
-}: TileProps & { readonly width: number; readonly height: number }) => {
-  const c = useTheme();
-  const { item, version } = entry;
-  const name = nameOf(item, version);
-  const picked = useAtomValue(app.selection, ({ id }) => id === item.id);
-  const select = useAtomSet(app.selection);
+const Tile = memo(
+  ({
+    app,
+    entry,
+    width,
+    height,
+  }: TileProps & { readonly width: number; readonly height: number }) => {
+    const c = useTheme();
+    const { item, version } = entry;
+    const name = nameOf(item, version);
+    const picked = useAtomValue(app.selection, ({ id }) => id === item.id);
+    const select = useAtomSet(app.selection);
 
-  return (
-    <Pressable
-      accessibilityLabel={`${name}, ${version.from}, ${senderNames[version.addedBy]}, ${versionAndSize(item, version)}`}
-      accessibilityRole="button"
-      accessibilityState={{ selected: picked }}
-      onPress={() => {
-        Keyboard.dismiss();
-        select({ id: item.id, version: null });
-      }}
-      style={({ pressed }) => ({ opacity: pressed ? 0.65 : 1, width })}
-    >
-      <View
-        style={[
-          styles.picture,
-          { backgroundColor: c.well, height, marginBottom: 6 },
-          picked && { outlineColor: c.ink, outlineWidth: 2, outlineOffset: 2 },
-        ]}
+    return (
+      <Pressable
+        accessibilityLabel={`${name}, ${version.from}, ${senderNames[version.addedBy]}, ${versionAndSize(item, version)}`}
+        accessibilityRole="button"
+        accessibilityState={{ selected: picked }}
+        onPress={() => {
+          Keyboard.dismiss();
+          select({ id: item.id, version: null });
+        }}
+        style={({ pressed }) => ({ opacity: pressed ? 0.65 : 1, width })}
+        unstable_pressDelay={80}
       >
-        <Picture app={app} entry={entry} />
-        {version.seconds !== null && (
-          <Text
-            style={[styles.duration, { backgroundColor: c.page, color: c.ink }]}
-          >
-            {lengthLabel(version.seconds)}
-          </Text>
-        )}
-      </View>
-      <Text
-        ellipsizeMode="middle"
-        numberOfLines={1}
-        style={[styles.name, { color: c.ink }]}
-      >
-        {name}
-      </Text>
-      <View style={styles.source}>
-        <Device app={app} color={c.dim} from={version.from} />
-        <Text numberOfLines={1} style={[styles.note, { color: c.dim }]}>
-          {version.from}
+        <View
+          style={[
+            styles.picture,
+            {
+              backgroundColor: c.well,
+              borderColor: c.line,
+              height,
+              marginBottom: 6,
+            },
+            picked && {
+              outlineColor: c.ink,
+              outlineWidth: 2,
+              outlineOffset: 2,
+            },
+          ]}
+        >
+          <Picture app={app} entry={entry} />
+          {version.seconds !== null && (
+            <Text
+              style={[
+                styles.duration,
+                { backgroundColor: c.page, color: c.ink },
+              ]}
+            >
+              {lengthLabel(version.seconds)}
+            </Text>
+          )}
+        </View>
+        <Text
+          ellipsizeMode="middle"
+          numberOfLines={1}
+          style={[styles.name, { color: c.ink }]}
+        >
+          {name}
         </Text>
-      </View>
-    </Pressable>
-  );
-};
-
-type GridRow = ReturnType<typeof galleryLayout>["rows"][number];
+        <View style={styles.source}>
+          <Device app={app} color={c.dim} from={version.from} />
+          <Text numberOfLines={1} style={[styles.note, { color: c.dim }]}>
+            {version.from}
+          </Text>
+        </View>
+      </Pressable>
+    );
+  }
+);
 
 const Grid = ({ app }: { readonly app: App }) => {
   const c = useTheme();
@@ -261,12 +283,69 @@ const Grid = ({ app }: { readonly app: App }) => {
   const { width, fontScale } = useWindowDimensions();
   const { groups, rail } = useAtomValue(app.onScreen);
   const [viewport, setViewport] = useState(0);
-  const list = useRef<FlatList<GridRow>>(null);
-  const scrubber = useRef<ScrubberRef>(null);
+  const list = useAnimatedRef<FlatList<GridRow>>();
+  const scrolled = useSharedValue(0);
+  const awake = useSharedValue(0);
 
   const layout = useMemo(
     () => galleryLayout(groups, width - left - right, fontScale),
     [groups, width, left, right, fontScale]
+  );
+
+  const onScroll = useAnimatedScrollHandler({
+    onScroll: ({ contentOffset }) => {
+      scrolled.set(contentOffset.y);
+    },
+    onBeginDrag: () => {
+      wake(awake);
+    },
+    onEndDrag: () => {
+      rest(awake);
+    },
+    onMomentumBegin: () => {
+      wake(awake);
+    },
+    onMomentumEnd: () => {
+      rest(awake);
+    },
+  });
+
+  const renderRow = useCallback(
+    ({ item: { content, length } }: { readonly item: GridRow }) =>
+      "day" in content ? (
+        <View
+          style={[
+            layout.stacked ? styles.stacked : styles.day,
+            { height: length, backgroundColor: c.page },
+          ]}
+        >
+          <Text
+            accessibilityRole="header"
+            numberOfLines={1}
+            style={[styles.heading, { color: c.ink }]}
+          >
+            {content.name}
+          </Text>
+          {content.note !== "" && (
+            <Text numberOfLines={1} style={[styles.note, { color: c.dim }]}>
+              {content.note}
+            </Text>
+          )}
+        </View>
+      ) : (
+        <View style={[styles.row, { height: length }]}>
+          {content.map((entry) => (
+            <Tile
+              app={app}
+              entry={entry}
+              height={layout.pictureHeight}
+              key={entry.item.id}
+              width={layout.tileWidth}
+            />
+          ))}
+        </View>
+      ),
+    [app, c, layout]
   );
 
   return (
@@ -276,65 +355,28 @@ const Grid = ({ app }: { readonly app: App }) => {
       }}
       style={styles.flex}
     >
-      <FlatList
+      <Animated.FlatList
         contentContainerStyle={styles.list}
         data={layout.rows}
         getItemLayout={(_, index) => Array.getUnsafe(layout.rows, index)}
         keyboardDismissMode="on-drag"
         keyboardShouldPersistTaps="handled"
-        onScroll={({ nativeEvent }) => {
-          scrubber.current?.scroll(nativeEvent.contentOffset.y);
-        }}
+        onScroll={onScroll}
         ref={list}
-        renderItem={({ item: { content, length } }) =>
-          "day" in content ? (
-            <View
-              style={[
-                layout.stacked ? styles.stacked : styles.day,
-                { height: length, backgroundColor: c.page },
-              ]}
-            >
-              <Text
-                accessibilityRole="header"
-                numberOfLines={1}
-                style={[styles.heading, { color: c.ink }]}
-              >
-                {content.name}
-              </Text>
-              {content.note !== "" && (
-                <Text numberOfLines={1} style={[styles.note, { color: c.dim }]}>
-                  {content.note}
-                </Text>
-              )}
-            </View>
-          ) : (
-            <View style={[styles.row, { height: length }]}>
-              {content.map((entry) => (
-                <Tile
-                  app={app}
-                  entry={entry}
-                  height={layout.pictureHeight}
-                  key={entry.item.id}
-                  width={layout.tileWidth}
-                />
-              ))}
-            </View>
-          )
-        }
-        scrollEventThrottle={32}
+        renderItem={renderRow}
+        scrollEventThrottle={16}
         showsVerticalScrollIndicator={rail.length === 1}
         stickyHeaderIndices={layout.headers}
         windowSize={5}
       />
       {rail.length > 1 && (
         <Scrubber
+          awake={awake}
           days={rail}
           height={layout.height}
+          list={list}
           offsets={layout.offsets}
-          onScroll={(offset) =>
-            list.current?.scrollToOffset({ animated: false, offset })
-          }
-          ref={scrubber}
+          scrolled={scrolled}
           viewport={viewport}
         />
       )}
@@ -388,14 +430,14 @@ const styles = StyleSheet.create({
     paddingRight: 20,
   },
   duration: {
-    borderRadius: 5,
-    bottom: 5,
+    borderRadius: 6,
+    bottom: 6,
     fontFamily: fonts.medium,
     fontSize: 12,
     paddingHorizontal: 5,
     paddingVertical: 1,
     position: "absolute",
-    right: 5,
+    right: 6,
   },
   excerpt: { gap: 2, marginTop: 10 },
   flex: { flex: 1 },
@@ -412,7 +454,8 @@ const styles = StyleSheet.create({
   pending: { opacity: 0.5 },
   picture: {
     alignItems: "center",
-    borderRadius: 9,
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
     justifyContent: "center",
     overflow: "hidden",
   },
@@ -420,6 +463,8 @@ const styles = StyleSheet.create({
   result: { borderBottomWidth: StyleSheet.hairlineWidth, paddingVertical: 16 },
   row: { flexDirection: "row", gap },
   sheet: {
+    borderTopLeftRadius: 4,
+    borderTopRightRadius: 4,
     fontFamily: fonts.regular,
     fontSize: 7,
     height: "100%",

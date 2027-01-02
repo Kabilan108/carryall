@@ -33,6 +33,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { gutter } from "./gallery-layout.ts";
+import { useBottomInset } from "./keyboard.ts";
 import { SettingsButton } from "./settings.tsx";
 import { fonts, hasMaterialYou, useTheme } from "./theme.ts";
 
@@ -71,39 +72,51 @@ export const Filters = ({ app }: { readonly app: App }) => {
       <ScrollView
         horizontal
         contentContainerStyle={styles.machines}
+        fadingEdgeLength={{ start: 0, end: 24 }}
         keyboardShouldPersistTaps="handled"
         showsHorizontalScrollIndicator={false}
         style={styles.flex}
       >
         {tabs.map(({ from, label, count }) => {
           const active = filters.from === from;
-          const color = active ? c.onAccent : c.dim;
+          const on = from === null ? c.ink : c.onAccent;
+          const color = active ? on : c.dim;
+          const fill = from === null ? c.raise : c.accent;
 
           return (
             <Pressable
               accessibilityLabel={`${from === null ? "All machines" : `From ${label}`}, ${plural(count, "file")}`}
               accessibilityRole="button"
               accessibilityState={{ selected: active }}
-              android_ripple={{ color: c.line }}
               key={JSON.stringify(from)}
               onPress={() => {
                 setFilters({ ...filters, from });
               }}
-              style={[
-                styles.chip,
-                { backgroundColor: active ? c.accent : c.panel },
+              style={({ pressed }) => [
+                styles.target,
+                pressed && styles.pressed,
               ]}
+              unstable_pressDelay={80}
             >
-              {from !== null && <Device app={app} color={color} from={from} />}
-              <Text numberOfLines={1} style={[styles.chipText, { color }]}>
-                {label}
-              </Text>
-              <Text style={[styles.count, { color }]}>{count}</Text>
+              <View
+                style={[
+                  styles.chip,
+                  { backgroundColor: active ? fill : c.panel },
+                ]}
+              >
+                {from !== null && (
+                  <Device app={app} color={color} from={from} />
+                )}
+                <Text numberOfLines={1} style={[styles.chipText, { color }]}>
+                  {label}
+                </Text>
+                <Text style={[styles.count, { color }]}>{count}</Text>
+              </View>
             </Pressable>
           );
         })}
       </ScrollView>
-      <View style={[styles.senders, { borderColor: c.line }]}>
+      <View style={styles.senders}>
         {senders.map((sender) => {
           const active = filters.addedBy === sender;
           const Icon = sender === "you" ? UserRound : Bot;
@@ -113,21 +126,24 @@ export const Filters = ({ app }: { readonly app: App }) => {
               accessibilityLabel={`Added by ${senderNames[sender]}`}
               accessibilityRole="button"
               accessibilityState={{ selected: active }}
-              android_ripple={{ color: c.line }}
               key={sender}
               onPress={() => {
                 setFilters({ ...filters, addedBy: active ? null : sender });
               }}
-              style={[
-                styles.icon,
-                { backgroundColor: active ? c.accent : c.panel },
-              ]}
+              style={({ pressed }) => [styles.icon, pressed && styles.pressed]}
             >
-              <Icon
-                color={active ? c.onAccent : c.dim}
-                size={21}
-                strokeWidth={1.75}
-              />
+              <View
+                style={[
+                  styles.sender,
+                  { backgroundColor: active ? c.accent : c.panel },
+                ]}
+              >
+                <Icon
+                  color={active ? c.onAccent : c.dim}
+                  size={19}
+                  strokeWidth={1.75}
+                />
+              </View>
             </Pressable>
           );
         })}
@@ -140,7 +156,7 @@ export const Header = ({ app }: { readonly app: App }) => {
   const c = useTheme();
   const { left, right } = useSafeAreaInsets();
   const { width, fontScale } = useWindowDimensions();
-  const fixed = hasMaterialYou ? 128 : 86;
+  const fixed = hasMaterialYou ? 144 : 96;
   const stack = width - left - right < 230 * fontScale + fixed;
   const [kept, openPlace] = useAtom(app.openPlace);
   const { search } = useAtomValue(app.contents);
@@ -169,29 +185,47 @@ export const Header = ({ app }: { readonly app: App }) => {
         </Text>
         {hasMaterialYou && <SettingsButton />}
       </View>
-      {[false, true].map((place) => (
-        <Pressable
-          accessibilityRole="tab"
-          accessibilityState={{ selected: place === kept }}
-          android_ripple={{ color: c.line }}
-          key={String(place)}
-          onPress={() => {
-            Keyboard.dismiss();
-            openPlace(place);
-          }}
-          style={[
-            styles.tab,
-            stack && styles.flex,
-            place === kept && { backgroundColor: c.raise },
-          ]}
-        >
-          <Text
-            style={[styles.label, { color: place === kept ? c.ink : c.dim }]}
+      <View
+        accessibilityRole="tablist"
+        style={[
+          styles.tabs,
+          { backgroundColor: c.panel },
+          stack && styles.wide,
+        ]}
+      >
+        {[false, true].map((place) => (
+          <Pressable
+            accessibilityRole="tab"
+            accessibilityState={{ selected: place === kept }}
+            key={String(place)}
+            onPress={() => {
+              Keyboard.dismiss();
+              openPlace(place);
+            }}
+            style={({ pressed }) => [
+              styles.target,
+              stack && styles.flex,
+              pressed && styles.pressed,
+            ]}
           >
-            {place ? "Kept" : "Recent"}
-          </Text>
-        </Pressable>
-      ))}
+            <View
+              style={[
+                styles.tab,
+                place === kept && { backgroundColor: c.raise },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.tabText,
+                  { color: place === kept ? c.ink : c.dim },
+                ]}
+              >
+                {place ? "Kept" : "Recent"}
+              </Text>
+            </View>
+          </Pressable>
+        ))}
+      </View>
     </View>
   );
 };
@@ -204,7 +238,7 @@ export const SearchBar = ({
   readonly onAdd: () => void;
 }) => {
   const c = useTheme();
-  const { bottom } = useSafeAreaInsets();
+  const bottom = useBottomInset();
   const [query, setQuery] = useAtom(app.query);
   const [focused, setFocused] = useState(false);
   const open = useAtomValue(app.selected, (entry) => entry !== null);
@@ -304,13 +338,21 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     flexDirection: "row",
     gap: 6,
-    minHeight: 48,
-    overflow: "hidden",
+    minHeight: 38,
     paddingHorizontal: 12,
   },
   chipText: { fontFamily: fonts.medium, fontSize: 15, maxWidth: 160 },
-  count: { fontFamily: fonts.regular, fontSize: 14, opacity: 0.8 },
-  filters: { alignItems: "center", flexDirection: "row", paddingRight: gutter },
+  count: {
+    fontFamily: fonts.regular,
+    fontSize: 14,
+    fontVariant: ["tabular-nums"],
+    opacity: 0.8,
+  },
+  filters: {
+    alignItems: "center",
+    flexDirection: "row",
+    paddingRight: gutter - 5,
+  },
   flex: { flex: 1 },
   footer: {
     alignItems: "center",
@@ -323,9 +365,9 @@ const styles = StyleSheet.create({
   header: {
     alignItems: "center",
     flexDirection: "row",
-    gap: 2,
+    paddingBottom: 4,
     paddingHorizontal: gutter,
-    paddingVertical: 8,
+    paddingTop: 8,
   },
   heading: {
     alignItems: "center",
@@ -341,7 +383,8 @@ const styles = StyleSheet.create({
     width: 48,
   },
   label: { fontFamily: fonts.medium, fontSize: 16 },
-  machines: { paddingLeft: gutter, paddingRight: 8, gap: 6 },
+  machines: { gap: 6, paddingLeft: gutter, paddingRight: 24 },
+  pressed: { opacity: 0.65 },
   search: {
     alignItems: "center",
     borderRadius: 16,
@@ -352,20 +395,29 @@ const styles = StyleSheet.create({
     minHeight: 52,
     paddingLeft: 14,
   },
-  senders: { borderLeftWidth: 1, flexDirection: "row", gap: 4, paddingLeft: 8 },
-  tab: {
+  sender: {
     alignItems: "center",
     borderRadius: 12,
+    height: 38,
     justifyContent: "center",
-    minHeight: 48,
-    overflow: "hidden",
-    paddingHorizontal: 12,
+    width: 38,
   },
+  senders: { flexDirection: "row" },
+  tab: {
+    alignItems: "center",
+    borderRadius: 10,
+    justifyContent: "center",
+    minHeight: 40,
+    paddingHorizontal: 14,
+  },
+  tabs: { borderRadius: 14, flexDirection: "row", paddingHorizontal: 4 },
+  tabText: { fontFamily: fonts.medium, fontSize: 15 },
+  target: { justifyContent: "center", minHeight: 48 },
   title: {
     flexShrink: 1,
     fontFamily: fonts.bold,
-    fontSize: 25,
-    letterSpacing: -0.6,
+    fontSize: 27,
+    letterSpacing: -0.7,
   },
   wide: { flexBasis: "100%" },
   wrapped: { flexWrap: "wrap" },

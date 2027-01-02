@@ -13,19 +13,53 @@ import {
 } from "../../server/test/harness.ts";
 import {
   afterPull,
+  closingTime,
   deletePrompt,
   drawerPreview,
   linkAddress,
+  resist,
+  slack,
 } from "../src/drawer-behavior.ts";
 import { mobileApp } from "../src/platform.ts";
 
-it("opens details on a pull or flick up and dismisses from either position", () => {
-  assert.strictEqual(afterPull(false, -60, 0), "expand");
-  assert.strictEqual(afterPull(false, -14, -760), "expand");
-  assert.strictEqual(afterPull(false, 12, 160), "preview");
-  assert.strictEqual(afterPull(true, 35, 0), "expand");
-  assert.strictEqual(afterPull(true, 80, 0), "dismiss");
-  assert.strictEqual(afterPull(false, 16, 820), "dismiss");
+const pull = (expanded: boolean, distance: number, velocity: number) =>
+  afterPull(expanded, distance, velocity, 280);
+
+it("opens details on a pull or flick up and closes one step at a time on the way down", () => {
+  assert.strictEqual(pull(false, -60, 0), "expand");
+  assert.strictEqual(pull(false, -14, -760), "expand");
+  assert.strictEqual(pull(false, 12, 160), "preview");
+  assert.strictEqual(pull(false, 80, 0), "dismiss");
+  assert.strictEqual(pull(false, 16, 820), "dismiss");
+
+  assert.strictEqual(pull(true, 35, 0), "expand");
+  assert.strictEqual(pull(true, 80, 0), "preview");
+  assert.strictEqual(pull(true, 16, 820), "preview");
+  assert.strictEqual(pull(true, 300, 0), "preview");
+  assert.strictEqual(pull(true, 300, 820), "dismiss");
+  assert.strictEqual(pull(true, 360, 0), "dismiss");
+});
+
+it("cancels a pull when the finger flicks back", () => {
+  assert.strictEqual(afterPull(false, 200, -900, 280), "preview");
+  assert.strictEqual(afterPull(false, -200, 900, 280), "preview");
+  assert.strictEqual(afterPull(true, 400, -900, 280), "expand");
+});
+
+it("leaves at the speed of the finger within bounds", () => {
+  assert.strictEqual(closingTime(600, 0), 220);
+  assert.strictEqual(closingTime(600, 500), 220);
+  assert.strictEqual(closingTime(400, 6000), 150);
+  assert.strictEqual(closingTime(50, 6000), 90);
+});
+
+it("follows the finger down and resists it past the top", () => {
+  assert.strictEqual(resist(120), 120);
+  assert.strictEqual(resist(0), 0);
+  assert.isBelow(resist(-40), 0);
+  assert.isAbove(resist(-40), -40);
+  assert.isBelow(resist(-400), resist(-40));
+  assert.isAbove(resist(-4000), -slack);
 });
 
 it.effect("reserves space only for previews of the selected version", () =>

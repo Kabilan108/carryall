@@ -17,10 +17,10 @@ Build this first. From Android's share menu, send a link, text or a batch of fil
 The app opens in Black. On Android 12 and later, tap the gear beside Carryall and choose Material You to use Android’s colors and follow light and dark mode. The choice is saved on this device.
 
 - Show Recent and Kept as a thumbnail grid grouped by day. Search opens the version that matched and highlights the match.
-- Start with nothing selected. Picking a file opens a drawer over the grid. Pull it up for details or down to dismiss it. Keep Delete, View and Download within thumb reach at the bottom. Use a red icon for Delete and always ask first.
+- Start with nothing selected. Picking a file opens a drawer over the grid. Pull it up for details. Pull down to go back to the preview, then again to dismiss it. Dragging the details or an unzoomed picture moves the drawer too. Keep Delete, View and Download within thumb reach at the bottom. Use a red icon for Delete and always ask first.
 - Fit the drawer to the details when a file has no preview. Keep actions at the bottom.
 - Show a larger image preview in the drawer. Play recordings and videos there too.
-- Drag a handle along the right edge to scroll by day. Show the day under the thumb as it moves.
+- Drag a handle along the right edge to scroll by day. It is a thin mark until the grid scrolls. Show the day under the thumb as it moves.
 - Filter by machine and by who added the file. Use the server's `deviceKinds` to choose machine icons.
 - Preview text, PDFs and the contents of folders and archives. Format CSV and Markdown as on the page. Save folders as their archives.
 - Copy a link, share a file through Android, save it locally or open it in another app. Verify the download against the version's SHA-256 before handing it off.

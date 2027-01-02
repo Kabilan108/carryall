@@ -1,131 +1,60 @@
 import { nameOf, versionAndSize } from "@carryall/client/view/files";
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
+import { Effect } from "effect";
 import { ChevronDown, ChevronUp, X } from "lucide-react-native";
 import type { ComponentRef } from "react";
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { ViewStyle } from "react-native";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import {
   AccessibilityInfo,
   BackHandler,
   Keyboard,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   useWindowDimensions,
   View,
 } from "react-native";
-import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
-import Animated, {
-  FadeIn,
-  FadeOut,
-  SlideInDown,
-  SlideOutDown,
-  useAnimatedStyle,
-  useSharedValue,
-  withTiming,
-} from "react-native-reanimated";
+import { GestureDetector } from "react-native-gesture-handler";
+import Animated from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { scheduleOnRN } from "react-native-worklets";
 
 import type { ActionProps } from "./drawer-actions.tsx";
 import { Actions } from "./drawer-actions.tsx";
-import { afterPull, drawerPreview } from "./drawer-behavior.ts";
+import { drawerPreview, slack } from "./drawer-behavior.ts";
 import { Details } from "./drawer-details.tsx";
+import { PicturePull, usePull } from "./drawer-pull.ts";
 import { Preview } from "./preview.tsx";
 import { fonts, useTheme } from "./theme.ts";
 
-const openSheet = SlideInDown.duration(230);
+interface SheetProps extends ActionProps {
+  readonly gone: boolean;
+  readonly onClosed: () => void;
+}
 
-const closeSheet = SlideOutDown.duration(180);
-
-const dim = FadeIn.duration(190);
-
-const undim = FadeOut.duration(160);
-
-const usePull = (height: number, compact: boolean, dismiss: () => void) => {
-  const [expanded, setExpanded] = useState(false);
-  const gap = Math.max(24, Math.min(height - 360, Math.round(height * 0.32)));
-  const offset = useSharedValue(1);
-  const start = useSharedValue(0);
-
-  const settle = (next: ReturnType<typeof afterPull>) => {
-    if (next === "dismiss") {
-      dismiss();
-
-      return;
-    }
-
-    const expand = !compact && next === "expand";
-    setExpanded(expand);
-    offset.set(withTiming(expand ? 0 : 1, { duration: 190 }));
-  };
-
-  const pan = usePanGesture({
-    activeOffsetY: [-8, 8],
-    failOffsetX: [-20, 20],
-    onActivate: () => {
-      "worklet";
-      start.set(compact ? 1 : offset.get());
-    },
-    onUpdate: ({ translationY }) => {
-      "worklet";
-      offset.set(Math.max(0, start.get() + translationY / gap));
-    },
-    onDeactivate: ({ canceled, translationY, velocityY }) => {
-      "worklet";
-      scheduleOnRN(
-        settle,
-        afterPull(
-          expanded,
-          canceled ? 0 : translationY,
-          canceled ? 0 : velocityY
-        )
-      );
-    },
-  });
-
-  const motion = useAnimatedStyle<ViewStyle>(() => ({
-    height: compact ? "auto" : height - gap * Math.min(1, offset.get()),
-    maxHeight: height,
-    transform: [{ translateY: gap * Math.max(0, offset.get() - 1) }],
-  }));
-
-  return {
-    expanded,
-    pan,
-    motion,
-    toggle: () => {
-      settle(expanded ? "preview" : "expand");
-    },
-  };
-};
-
-const Sheet = ({ app, entry, onAction }: ActionProps) => {
+const Sheet = ({ app, entry, gone, onAction, onClosed }: SheetProps) => {
   const kind = drawerPreview(entry);
   const compact = kind === "none";
   const { item, version } = entry;
-  const select = useAtomSet(app.selection);
   const c = useTheme();
   const { top, left, right, bottom } = useSafeAreaInsets();
   const { height } = useWindowDimensions();
   const available = height - top - 12;
   const header = useRef<ComponentRef<typeof Pressable>>(null);
 
-  const dismiss = useCallback(() => {
-    select((selection) =>
-      selection.id === item.id ? { id: null, version: null } : selection
-    );
-  }, [item.id, select]);
-
-  const { pan, motion, expanded, toggle } = usePull(
-    available,
-    compact,
-    dismiss
-  );
-
+  const pull = usePull(available, compact, gone, onClosed);
+  const { expanded, toggle } = pull;
+  const { pan, zoomed } = pull.picture;
+  const picture = useMemo(() => ({ pan, zoomed }), [pan, zoomed]);
   const Arrow = expanded ? ChevronDown : ChevronUp;
   const hint = expanded ? "Show preview" : "Expand details";
+
+  const goBack = useEffectEvent(pull.close);
+
+  const showAll = useEffectEvent((reading: boolean) => {
+    if (reading && !compact && !expanded) {
+      toggle();
+    }
+  });
 
   useEffect(() => {
     Keyboard.dismiss();
@@ -135,44 +64,56 @@ const Sheet = ({ app, entry, onAction }: ActionProps) => {
     }
 
     const back = BackHandler.addEventListener("hardwareBackPress", () => {
-      dismiss();
+      goBack();
 
       return true;
     });
 
+    Effect.runFork(
+      Effect.promise(() => AccessibilityInfo.isScreenReaderEnabled()).pipe(
+        Effect.tap((reading) =>
+          Effect.sync(() => {
+            showAll(reading);
+          })
+        )
+      )
+    );
+
     return () => {
       back.remove();
     };
-  }, [dismiss]);
+  }, []);
 
   return (
-    <View
+    <Animated.View
       accessibilityViewIsModal
       collapsable={false}
-      style={StyleSheet.absoluteFill}
+      style={[StyleSheet.absoluteFill, pull.root]}
     >
-      <Animated.View entering={dim} exiting={undim} style={styles.shade}>
+      <Animated.View style={[styles.shade, pull.shade]}>
         <Pressable
           accessible={false}
-          onPress={dismiss}
+          onPress={pull.close}
           style={StyleSheet.absoluteFill}
         />
       </Animated.View>
       <Animated.View
-        entering={openSheet}
-        exiting={closeSheet}
+        onLayout={pull.onLayout}
         style={[
           styles.sheet,
+          compact
+            ? { maxHeight: available + slack }
+            : { height: available + slack },
           {
             backgroundColor: c.panel,
             borderColor: c.line,
             paddingLeft: left,
             paddingRight: right,
           },
-          motion,
+          pull.sheet,
         ]}
       >
-        <GestureDetector gesture={pan}>
+        <GestureDetector gesture={pull.header}>
           <View collapsable={false}>
             <Pressable
               accessible={false}
@@ -212,7 +153,7 @@ const Sheet = ({ app, entry, onAction }: ActionProps) => {
                 accessibilityRole="button"
                 accessibilityLabel="Close details"
                 android_ripple={{ color: c.raise, borderless: true }}
-                onPress={dismiss}
+                onPress={pull.close}
                 style={styles.close}
               >
                 <X color={c.ink} size={21} />
@@ -232,32 +173,63 @@ const Sheet = ({ app, entry, onAction }: ActionProps) => {
                 },
               ]}
             >
-              <Preview app={app} entry={entry} kind={kind} />
+              <PicturePull value={picture}>
+                <Preview app={app} entry={entry} kind={kind} />
+              </PicturePull>
             </View>
           )}
-          <ScrollView
-            contentContainerStyle={styles.body}
-            style={compact ? styles.compact : styles.flex}
-          >
-            <Details app={app} entry={entry} />
-          </ScrollView>
+          <GestureDetector gesture={pull.scroll}>
+            <Animated.ScrollView
+              contentContainerStyle={styles.body}
+              onScroll={pull.onScroll}
+              overScrollMode="never"
+              ref={pull.details}
+              scrollEnabled={pull.scrollable}
+              style={compact ? styles.compact : styles.flex}
+            >
+              <Details app={app} entry={entry} />
+            </Animated.ScrollView>
+          </GestureDetector>
         </View>
-        <Actions app={app} entry={entry} onAction={onAction} />
+        <Animated.View style={[{ backgroundColor: c.panel }, pull.footer]}>
+          <Actions app={app} entry={entry} onAction={onAction} />
+        </Animated.View>
       </Animated.View>
-    </View>
+    </Animated.View>
   );
 };
 
 export const Drawer = (props: Omit<ActionProps, "entry">) => {
   const selected = useAtomValue(props.app.selected);
+  const select = useAtomSet(props.app.selection);
+  const [shown, setShown] = useState(selected);
+
+  if (selected !== null && selected !== shown) {
+    setShown(selected);
+  }
 
   return (
-    selected && <Sheet {...props} key={selected.item.id} entry={selected} />
+    shown && (
+      <Sheet
+        {...props}
+        entry={shown}
+        gone={selected === null}
+        key={shown.item.id}
+        onClosed={() => {
+          select((selection) =>
+            selection.id === shown.item.id
+              ? { id: null, version: null }
+              : selection
+          );
+          setShown(null);
+        }}
+      />
+    )
   );
 };
 
 const styles = StyleSheet.create({
-  body: { gap: 16, padding: 16, paddingBottom: 18 },
+  body: { gap: 16, padding: 16, paddingTop: 12 },
   close: {
     width: 48,
     height: 48,
@@ -277,9 +249,9 @@ const styles = StyleSheet.create({
   heading: {
     alignItems: "center",
     flexDirection: "row",
-    paddingLeft: 18,
-    paddingRight: 6,
-    paddingBottom: 12,
+    paddingLeft: 16,
+    paddingRight: 2,
+    paddingBottom: 4,
   },
   info: { fontFamily: fonts.regular, fontSize: 14 },
   name: { fontFamily: fonts.bold, fontSize: 19, letterSpacing: -0.25 },
@@ -291,17 +263,18 @@ const styles = StyleSheet.create({
   },
   shade: {
     ...StyleSheet.absoluteFill,
-    backgroundColor: "rgba(0,0,0,0.60)",
+    backgroundColor: "rgba(0,0,0,0.6)",
   },
   sheet: {
     position: "absolute",
-    bottom: 0,
+    bottom: -slack,
     left: 0,
     right: 0,
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     borderTopWidth: StyleSheet.hairlineWidth,
     overflow: "hidden",
+    paddingBottom: slack,
   },
   summary: {
     flex: 1,

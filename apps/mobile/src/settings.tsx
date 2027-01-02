@@ -10,8 +10,10 @@ import {
   Text,
   View,
 } from "react-native";
+import Animated from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { rise } from "./motion.ts";
 import { fonts, usesMaterialYou, useTheme } from "./theme.ts";
 
 const themes = [
@@ -41,7 +43,8 @@ const SettingsSheet = ({ close }: { readonly close: () => void }) => {
           onPress={close}
           style={[StyleSheet.absoluteFill, styles.scrim]}
         />
-        <View
+        <Animated.View
+          entering={rise}
           style={[
             styles.sheet,
             {
@@ -63,14 +66,20 @@ const SettingsSheet = ({ close }: { readonly close: () => void }) => {
               accessibilityRole="button"
               android_ripple={{ color: c.line }}
               onPress={close}
-              style={styles.icon}
+              style={[styles.icon, styles.close]}
             >
               <X color={c.dim} size={20} />
             </Pressable>
           </View>
           <ScrollView style={styles.content}>
-            <Text style={[styles.note, { color: c.dim }]}>Theme</Text>
-            <View accessibilityLabel="Theme" accessibilityRole="radiogroup">
+            <Text style={[styles.note, styles.group, { color: c.dim }]}>
+              Theme
+            </Text>
+            <View
+              accessibilityLabel="Theme"
+              accessibilityRole="radiogroup"
+              style={styles.choices}
+            >
               {themes.map(({ dynamic, name, note }) => (
                 <Pressable
                   accessibilityLabel={`${name}. ${note}`}
@@ -97,7 +106,7 @@ const SettingsSheet = ({ close }: { readonly close: () => void }) => {
               ))}
             </View>
           </ScrollView>
-        </View>
+        </Animated.View>
       </View>
     </Modal>
   );
@@ -141,8 +150,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 8,
   },
+  choices: { gap: 4 },
+  close: { marginRight: -14 },
   content: { flexGrow: 0 },
   flex: { flex: 1 },
+  group: { marginBottom: 6 },
   icon: {
     alignItems: "center",
     borderRadius: 12,
@@ -161,7 +173,7 @@ const styles = StyleSheet.create({
     gap: 4,
     margin: 10,
     maxHeight: "90%",
-    paddingBottom: 14,
+    paddingBottom: 10,
     paddingHorizontal: 16,
     paddingTop: 4,
   },
