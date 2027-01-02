@@ -22,7 +22,9 @@ internal val DownloadRequest.installing: Boolean
 
 internal fun DownloadRequest.mayInstall(candidate: AppPackage, installed: AppPackage): Boolean {
   if (candidate.signers.isEmpty()) return false
-  if (mode == "open" && candidate.name != installed.name) return true
+  if (mode == "open" && candidate.name != installed.name) {
+    return candidate.name != "dev.kabilan.carryall"
+  }
   val claimed = if (mode == "update") {
     versionCode?.toLong()
   } else {

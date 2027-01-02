@@ -8,6 +8,7 @@ Build this first. From Android's share menu, send a link, text or a batch of fil
 
 - Send a new item by default. Offer Keep and, for files, a new alias or an explicit update. Creating an alias works like `carry put --as`. If someone already uses that name, show what it points to. Never turn a clash into an update automatically. Updating by alias follows `carry put --update`.
 - Save a share before acknowledging it to Android. A second share can arrive while the first is still uploading. Reopening the app from Recents must not send either one twice.
+- After Upload accepts a share from another app, return to that app while Android continues the transfer. Keep the confirmation open on errors. Adding files inside Carryall stays in Carryall.
 - Keep uploads running when the screen locks, the user switches apps or they swipe Carryall away from Recents. Show progress and cancellation in an Android notification. Keep retry and cancel available in the app.
 - Persist access to the source, the target and the upload ID. If Android only grants temporary access, stream the file into private storage before accepting it. Report insufficient space and clean up temporary files after completion or cancellation.
 - After process death, check the server's stored offset and resume the same upload when Android allows it. After a force-stop, wait for the user to reopen the app. Never resume against different contents or a different server.
@@ -22,10 +23,13 @@ The app opens in Black. On Android 12 and later, tap the gear beside Carryall an
 - Show a larger image preview in the drawer. Play recordings and videos there too.
 - Drag a handle along the right edge to scroll by day. It is a thin mark until the grid scrolls. Show the day under the thumb as it moves.
 - Filter by machine and by who added the file. Use the server's `deviceKinds` to choose machine icons.
+- Swipe left or right across the gallery to select the next or previous visible machine. Stop at either end. Keep All first and let Settings change the order of the other machines on this device. Slide the selection between Recent and Kept, respecting reduced motion.
 - Preview text, PDFs and the contents of folders and archives. Format CSV and Markdown as on the page. Save folders as their archives.
 - Copy a link, share a file through Android, save it locally or open it in another app. Verify the download against the version's SHA-256 before handing it off.
 
 ## Installing and updating
+
+Use Carryall Preview for feature tests on a personal phone. Dev and Preview refuse to open the installer for the live Carryall package, even if the file has been renamed. See [Android release builds](android-release.md) for the signing and distribution rules.
 
 Download the first APK from the Carryall web page. Once installed, Carryall can also open an APK in Android's installer. If Android blocks installs from Carryall, explain how to allow them before downloading the APK. Offer to open Settings. Return to Carryall and tap Update in the banner or View in the file drawer again. Android asks for confirmation. You can turn the permission off afterward.
 

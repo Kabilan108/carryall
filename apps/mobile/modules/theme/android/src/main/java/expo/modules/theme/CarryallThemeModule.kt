@@ -55,6 +55,12 @@ class CarryallThemeModule : Module() {
       settings.edit().putBoolean("materialYou", on).apply()
     }
 
+    Function("machineOrder") { settings.getString("machineOrder", null) }
+
+    Function("setMachineOrder") { order: String ->
+      settings.edit().putString("machineOrder", order).apply()
+    }
+
     Function("night") { context.nightMode() == Configuration.UI_MODE_NIGHT_YES }
 
     Function("tone") { palette: String, tone: Float ->

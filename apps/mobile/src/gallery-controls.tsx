@@ -1,6 +1,7 @@
 import type { App } from "@carryall/client/state/app";
 import { plural } from "@carryall/client/view/days";
 import { senderNames } from "@carryall/client/view/files";
+import type { MachineTab } from "@carryall/client/view/listing";
 import type { DeviceKind, Sender } from "@carryall/contracts/domain";
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
@@ -18,7 +19,8 @@ import {
   UserRound,
   X,
 } from "lucide-react-native";
-import { useEffect, useState } from "react";
+import type { ComponentRef } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   BackHandler,
   Keyboard,
@@ -30,12 +32,18 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
+import Animated, {
+  useAnimatedStyle,
+  useReducedMotion,
+  withTiming,
+} from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { gutter } from "./gallery-layout.ts";
 import { useBottomInset } from "./keyboard.ts";
+import { drawerCurve } from "./motion.ts";
 import { SettingsButton } from "./settings.tsx";
-import { fonts, hasMaterialYou, useTheme } from "./theme.ts";
+import { fonts, useTheme } from "./theme.ts";
 
 const devices: Readonly<Record<DeviceKind, LucideIcon>> = {
   desktop: PcCase,
@@ -62,15 +70,45 @@ export const Device = ({
 
 const senders: readonly Sender[] = ["you", "agent"];
 
-export const Filters = ({ app }: { readonly app: App }) => {
+export const Filters = ({
+  app,
+  tabs,
+}: {
+  readonly app: App;
+  readonly tabs: readonly MachineTab[];
+}) => {
   const c = useTheme();
   const [filters, setFilters] = useAtom(app.filters);
-  const { tabs } = useAtomValue(app.onScreen);
+  const strip = useRef<ComponentRef<typeof ScrollView>>(null);
+  const centers = useRef(new Map<string | null, number>());
+  const [width, setWidth] = useState(0);
+  const still = useReducedMotion();
+
+  const reveal = (center: number) => {
+    if (width > 0) {
+      strip.current?.scrollTo({
+        x: Math.max(0, center - width / 2),
+        animated: !still,
+      });
+    }
+  };
+
+  useLayoutEffect(() => {
+    const center = centers.current.get(filters.from);
+
+    if (center !== undefined) {
+      reveal(center);
+    }
+  }, [filters.from, width]);
 
   return (
     <View style={styles.filters}>
       <ScrollView
         horizontal
+        ref={strip}
+        onLayout={({ nativeEvent }) => {
+          setWidth(nativeEvent.layout.width);
+        }}
         contentContainerStyle={styles.machines}
         fadingEdgeLength={{ start: 0, end: 24 }}
         keyboardShouldPersistTaps="handled"
@@ -89,6 +127,15 @@ export const Filters = ({ app }: { readonly app: App }) => {
               accessibilityRole="button"
               accessibilityState={{ selected: active }}
               key={JSON.stringify(from)}
+              onLayout={({ nativeEvent }) => {
+                const { x, width: chipWidth } = nativeEvent.layout;
+                const center = x + chipWidth / 2;
+                centers.current.set(from, center);
+
+                if (active) {
+                  reveal(center);
+                }
+              }}
               onPress={() => {
                 setFilters({ ...filters, from });
               }}
@@ -156,9 +203,21 @@ export const Header = ({ app }: { readonly app: App }) => {
   const c = useTheme();
   const { left, right } = useSafeAreaInsets();
   const { width, fontScale } = useWindowDimensions();
-  const fixed = hasMaterialYou ? 144 : 96;
-  const stack = width - left - right < 230 * fontScale + fixed;
+  const switchWidth = 8 + 2 * (22 + 51 * Math.max(1, fontScale));
+  const stack = width - left - right < 118 * fontScale + switchWidth + 80;
   const [kept, openPlace] = useAtom(app.openPlace);
+
+  const indicator = useAnimatedStyle(() => ({
+    transform: [
+      {
+        translateX: withTiming(kept ? "100%" : "0%", {
+          duration: 240,
+          easing: drawerCurve,
+        }),
+      },
+    ],
+  }));
+
   const { search } = useAtomValue(app.contents);
   const { total } = useAtomValue(app.onScreen);
   const busy = useAtomValue(app.searchAnswer, AsyncResult.isWaiting);
@@ -183,16 +242,21 @@ export const Header = ({ app }: { readonly app: App }) => {
         >
           {title}
         </Text>
-        {hasMaterialYou && <SettingsButton />}
+        <SettingsButton app={app} />
       </View>
       <View
         accessibilityRole="tablist"
         style={[
           styles.tabs,
           { backgroundColor: c.panel },
-          stack && styles.wide,
+          stack ? styles.wide : { width: switchWidth },
         ]}
       >
+        <View pointerEvents="none" style={styles.track}>
+          <Animated.View
+            style={[styles.indicator, { backgroundColor: c.raise }, indicator]}
+          />
+        </View>
         {[false, true].map((place) => (
           <Pressable
             accessibilityRole="tab"
@@ -204,16 +268,11 @@ export const Header = ({ app }: { readonly app: App }) => {
             }}
             style={({ pressed }) => [
               styles.target,
-              stack && styles.flex,
+              styles.flex,
               pressed && styles.pressed,
             ]}
           >
-            <View
-              style={[
-                styles.tab,
-                place === kept && { backgroundColor: c.raise },
-              ]}
-            >
+            <View style={styles.tab}>
               <Text
                 style={[
                   styles.tabText,
@@ -403,13 +462,9 @@ const styles = StyleSheet.create({
     width: 38,
   },
   senders: { flexDirection: "row" },
-  tab: {
-    alignItems: "center",
-    borderRadius: 10,
-    justifyContent: "center",
-    minHeight: 40,
-    paddingHorizontal: 14,
-  },
+  indicator: { borderRadius: 10, height: "100%", width: "50%" },
+  track: { position: "absolute", left: 4, right: 4, top: 4, bottom: 4 },
+  tab: { alignItems: "center", justifyContent: "center", paddingVertical: 6 },
   tabs: { borderRadius: 14, flexDirection: "row", paddingHorizontal: 4 },
   tabText: { fontFamily: fonts.medium, fontSize: 15 },
   target: { justifyContent: "center", minHeight: 48 },

@@ -10,7 +10,7 @@ import {
 import { AsyncResult } from "effect/reactivity";
 import { Files as FilesIcon, Pin, Search } from "lucide-react-native";
 import type { ReactNode } from "react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   AppState,
@@ -21,11 +21,16 @@ import {
   Text,
   View,
 } from "react-native";
+import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { scheduleOnRN } from "react-native-worklets";
 
 import { Filters, Header, SearchBar } from "./gallery-controls.tsx";
 import { Files } from "./gallery-grid.tsx";
 import { gutter } from "./gallery-layout.ts";
+import { inOrder } from "./machine-order-list.ts";
+import { useMachineOrder } from "./machine-order.ts";
+import { swipeStep } from "./machine-swipe.ts";
 import { fonts, useTheme } from "./theme.ts";
 
 const Trouble = ({
@@ -175,6 +180,35 @@ export const Gallery = ({ app, onAdd, update }: GalleryProps): ReactNode => {
   const notice = useAtomValue(app.notice);
   const open = useAtomValue(app.selected, (entry) => entry !== null);
   const setActive = useAtomSet(app.active);
+  const setFilters = useAtomSet(app.filters);
+  const { order } = useMachineOrder();
+  const { tabs, filters, waiting } = useAtomValue(app.onScreen);
+  const machines = useMemo(() => inOrder(tabs, order), [tabs, order]);
+
+  const move = (step: number) => {
+    const index = machines.findIndex(({ from }) => from === filters.from);
+    const next = machines[index + step];
+
+    if (index !== -1 && next) {
+      setFilters({ ...filters, from: next.from });
+    }
+  };
+
+  const swipe = usePanGesture({
+    activeOffsetX: [-22, 22],
+    failOffsetY: [-16, 16],
+    maxPointers: 1,
+    enabled: !waiting && !open && height >= 220 && machines.length > 1,
+    onDeactivate: ({ canceled, translationX, translationY, velocityX }) => {
+      "worklet";
+      const step = swipeStep(translationX, translationY, velocityX);
+
+      if (!canceled && step !== 0) {
+        scheduleOnRN(move, step);
+      }
+    },
+  });
+
   useAtomMount(app.polling);
   useAtomMount(app.noticeExpiry);
 
@@ -212,7 +246,7 @@ export const Gallery = ({ app, onAdd, update }: GalleryProps): ReactNode => {
         }}
       >
         {height >= 160 && <Header app={app} />}
-        {height >= 220 && <Filters app={app} />}
+        {height >= 220 && <Filters app={app} tabs={machines} />}
         {height >= 300 && update}
         {notice && !open && (
           <Text
@@ -226,7 +260,11 @@ export const Gallery = ({ app, onAdd, update }: GalleryProps): ReactNode => {
             {notice.text}
           </Text>
         )}
-        <GalleryBody app={app} />
+        <GestureDetector gesture={swipe}>
+          <View collapsable={false} style={styles.flex}>
+            <GalleryBody app={app} />
+          </View>
+        </GestureDetector>
       </View>
       <SearchBar app={app} onAdd={onAdd} />
     </KeyboardAvoidingView>

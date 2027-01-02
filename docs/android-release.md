@@ -27,19 +27,17 @@ Carryall Preview uses scheme `carryall-preview`. Preview accepts HTTP or HTTPS o
 
 ## Preview on the user's phone
 
-Every branch shares the one installed Preview. Keep its package name, so a build from another branch updates it in place.
+Every branch updates the same installed Preview. Its files and transfer queue belong to that installation. Dev and Preview also refuse to open the live Carryall package through View, regardless of its filename. Android can still install an APK opened through another app.
 
-Before building:
-
-1. Find the origin and version code of the installed Preview. Choose a higher code.
-2. Reuse that origin and keep its server running with the same `.data`. Don't use `--fresh` or remove that worktree while Preview depends on it. Queued uploads only go to the server they were made for.
+1. For an existing Preview, check the last handoff or the installed app for its origin and version code. Choose a higher code.
+2. For the first install, use the isolated server printed by `bun run dev`. For later builds, reuse that origin and keep its server running with the same `.data`. Don't use `--fresh` or remove that worktree while Preview depends on it. Queued uploads only go to the server they were made for.
 3. If the origin has to change, ask the user to finish or cancel Preview's queued uploads first.
 
-Build with `--abi arm64-v8a` and the server's Tailscale address. Before handing over the APK, confirm all four:
+Build with `--abi arm64-v8a` and the server's Tailscale address. Check the APK before handing it over.
 
 - **Label.** `aapt dump badging` shows `Carryall Preview`.
 - **Package.** The same output shows `dev.kabilan.carryall.preview` and the new version code.
-- **Certificate.** `apksigner verify --print-certs` shows the same SHA-256 as the installed Preview. If it differs, stop and ask. Uninstalling Preview to get past it deletes its data and queue.
+- **Certificate.** `apksigner verify --print-certs` shows the trusted signing certificate SHA-256. It must match the installed Preview when updating. If it differs, stop and ask. Uninstalling Preview to get past it deletes its data and queue.
 - **Origin.** The builder's success output shows the development server's address.
 
 Copy the APK to `carryall-preview-<code>.apk` and send it as an ordinary file with the installed `carry`:
@@ -50,11 +48,11 @@ carry put carryall-preview-7.apk
 
 Give the user the link. This only transfers a file, so leave out `--update` and `--as`. Android's installer should say Carryall Preview. If it says Carryall, cancel.
 
-If you install over ADB instead, select the phone by serial and install only this APK. Leave `dev.kabilan.carryall` alone: no install, uninstall, force-stop or data clearing.
+If you install over ADB instead, select the phone by serial and install only this APK. Never install, uninstall, force-stop or clear data for `dev.kabilan.carryall` during feature testing.
 
 ## Update drills
 
-To test the in-app update, publish to the `carryall-app` alias on an isolated development server. Use a Preview build with that server's origin on an emulator, then publish a second Preview build with a higher code. The updater needs the name `carryall-<code>.apk`, without `preview`.
+To test the in-app update, publish to the `carryall-app` alias on a separate, disposable development server. Never run the drill on the user's phone preview server. Use a Preview build with that server's origin on an emulator, then publish a second Preview build with a higher code. The updater needs the name `carryall-<code>.apk`, without `preview`.
 
 ```sh
 CARRYALL_URL=http://127.0.0.1:9401 bun apps/cli/src/main.ts put \
@@ -65,7 +63,7 @@ Set `CARRYALL_URL` on the command itself. A value inherited from the shell may b
 
 ## Production
 
-Build this only after the user explicitly asks for a production release. `--confirm-live` records that request. The builder stops before it touches the checkout if the flag is missing here, or present on a preview build.
+Build this only after the user explicitly asks for a production release. Pass `--confirm-live` to acknowledge that the APK can replace the live app. The builder stops before it touches the checkout if the flag is missing here, or present on a preview build.
 
 Carryall uses scheme `carryall`. The example uses a reserved test hostname. For a real release, replace it with the service's HTTPS origin and choose the next version code. Keep synthetic builds off the release alias.
 

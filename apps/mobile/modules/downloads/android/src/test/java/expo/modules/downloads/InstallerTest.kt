@@ -48,6 +48,17 @@ class InstallerTest {
     }
   }
 
+  @Test fun testAppsCannotOpenTheLiveInstallerEvenUnderAnotherFilename() {
+    for (suffix in listOf("preview", "dev")) {
+      val testApp = installed.copy(name = "${installed.name}.$suffix")
+      assertFalse(open.mayInstall(newer, testApp))
+      assertFalse(open.copy(fileName = "example.apk").mayInstall(newer, testApp))
+      assertFalse(update.mayInstall(newer, testApp))
+      assertTrue(open.mayInstall(newer.copy(name = "org.example.app"), testApp))
+      assertTrue(update.mayInstall(testApp.copy(versionCode = 12), testApp))
+    }
+  }
+
   @Test fun opensItsOwnPackageOnlyUnderTheCanonicalName() {
     for (name in listOf(
       "carryall.apk", "carryall-.apk", "carryall-0.apk", "carryall-012.apk", "carryall-+12.apk",
