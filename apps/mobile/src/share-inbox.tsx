@@ -259,7 +259,7 @@ const AliasField = ({
               onValueChange={(selected) => {
                 setApproved(selected ? existing.id : null);
               }}
-              trackColor={{ false: c.line, true: c.dim }}
+              trackColor={{ false: c.line, true: c.track }}
               thumbColor={c.ink}
             />
           )}
@@ -349,7 +349,7 @@ const ShareSheet = ({
     choices;
 
   const blocked = options === null || busy;
-  const track = { false: c.line, true: c.dim };
+  const track = { false: c.line, true: c.track };
 
   const close = () => {
     if (busy) {
@@ -404,7 +404,7 @@ const ShareSheet = ({
           accessibilityLabel={editing ? "Close editor" : "Cancel share"}
           style={[
             StyleSheet.absoluteFill,
-            { backgroundColor: c.page, opacity: 0.65 },
+            { backgroundColor: "#000000", opacity: 0.65 },
           ]}
           onPress={close}
           disabled={busy}
@@ -469,13 +469,13 @@ const ShareSheet = ({
             accessibilityRole="button"
             style={[
               s.button,
-              { backgroundColor: c.ink, opacity: blocked ? 0.45 : 1 },
+              { backgroundColor: c.accent, opacity: blocked ? 0.45 : 1 },
             ]}
             disabled={blocked}
             onPress={submit}
           >
-            <ArrowUp size={18} color={c.page} />
-            <Text style={[s.buttonText, { color: c.page }]}>
+            <ArrowUp size={18} color={c.onAccent} />
+            <Text style={[s.buttonText, { color: c.onAccent }]}>
               {retrying ? "Retry" : action}
             </Text>
           </Pressable>

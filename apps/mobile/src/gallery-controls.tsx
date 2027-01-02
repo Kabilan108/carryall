@@ -33,7 +33,8 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { gutter } from "./gallery-layout.ts";
-import { fonts, useTheme } from "./theme.ts";
+import { SettingsButton } from "./settings.tsx";
+import { fonts, hasMaterialYou, useTheme } from "./theme.ts";
 
 const devices: Readonly<Record<DeviceKind, LucideIcon>> = {
   desktop: PcCase,
@@ -76,7 +77,7 @@ export const Filters = ({ app }: { readonly app: App }) => {
       >
         {tabs.map(({ from, label, count }) => {
           const active = filters.from === from;
-          const color = active ? c.page : c.dim;
+          const color = active ? c.onAccent : c.dim;
 
           return (
             <Pressable
@@ -90,7 +91,7 @@ export const Filters = ({ app }: { readonly app: App }) => {
               }}
               style={[
                 styles.chip,
-                { backgroundColor: active ? c.ink : c.panel },
+                { backgroundColor: active ? c.accent : c.panel },
               ]}
             >
               {from !== null && <Device app={app} color={color} from={from} />}
@@ -119,11 +120,11 @@ export const Filters = ({ app }: { readonly app: App }) => {
               }}
               style={[
                 styles.icon,
-                { backgroundColor: active ? c.ink : c.panel },
+                { backgroundColor: active ? c.accent : c.panel },
               ]}
             >
               <Icon
-                color={active ? c.page : c.dim}
+                color={active ? c.onAccent : c.dim}
                 size={21}
                 strokeWidth={1.75}
               />
@@ -139,7 +140,8 @@ export const Header = ({ app }: { readonly app: App }) => {
   const c = useTheme();
   const { left, right } = useSafeAreaInsets();
   const { width, fontScale } = useWindowDimensions();
-  const stack = width - left - right < 230 * fontScale + 86;
+  const fixed = hasMaterialYou ? 128 : 86;
+  const stack = width - left - right < 230 * fontScale + fixed;
   const [kept, openPlace] = useAtom(app.openPlace);
   const { search } = useAtomValue(app.contents);
   const { total } = useAtomValue(app.onScreen);
@@ -156,14 +158,17 @@ export const Header = ({ app }: { readonly app: App }) => {
 
   return (
     <View style={[styles.header, stack && styles.wrapped]}>
-      <Text
-        accessibilityLiveRegion="polite"
-        accessibilityRole="header"
-        numberOfLines={1}
-        style={[styles.title, stack && styles.wide, { color: c.ink }]}
-      >
-        {title}
-      </Text>
+      <View style={[styles.heading, stack && styles.wide]}>
+        <Text
+          accessibilityLiveRegion="polite"
+          accessibilityRole="header"
+          numberOfLines={1}
+          style={[styles.title, { color: c.ink }]}
+        >
+          {title}
+        </Text>
+        {hasMaterialYou && <SettingsButton />}
+      </View>
       {[false, true].map((place) => (
         <Pressable
           accessibilityRole="tab"
@@ -284,9 +289,9 @@ export const SearchBar = ({
           Keyboard.dismiss();
           onAdd();
         }}
-        style={[styles.icon, styles.add, { backgroundColor: c.ink }]}
+        style={[styles.icon, styles.add, { backgroundColor: c.accent }]}
       >
-        <Plus color={c.page} size={24} />
+        <Plus color={c.onAccent} size={24} />
       </Pressable>
     </View>
   );
@@ -322,6 +327,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: gutter,
     paddingVertical: 8,
   },
+  heading: {
+    alignItems: "center",
+    flex: 1,
+    flexDirection: "row",
+    marginRight: -6,
+  },
   icon: {
     alignItems: "center",
     borderRadius: 12,
@@ -351,7 +362,12 @@ const styles = StyleSheet.create({
     overflow: "hidden",
     paddingHorizontal: 12,
   },
-  title: { flex: 1, fontFamily: fonts.bold, fontSize: 25, letterSpacing: -0.6 },
+  title: {
+    flexShrink: 1,
+    fontFamily: fonts.bold,
+    fontSize: 25,
+    letterSpacing: -0.6,
+  },
   wide: { flexBasis: "100%" },
   wrapped: { flexWrap: "wrap" },
 });

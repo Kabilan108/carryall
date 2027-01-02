@@ -12,7 +12,7 @@ import { Drawer } from "./drawer.tsx";
 import { Gallery } from "./gallery.tsx";
 import { mobileApp } from "./platform.ts";
 import { ShareInbox, pickFiles } from "./share-inbox.tsx";
-import { useTheme } from "./theme.ts";
+import { useSystemAppearance, useTheme } from "./theme.ts";
 import { origin } from "./transfers.ts";
 
 const app = mobileApp(origin);
@@ -30,8 +30,9 @@ const Home = () => {
   );
 };
 
-export default function App() {
+const Root = () => {
   const colors = useTheme();
+  useSystemAppearance();
 
   const [ready, error] = useFonts({
     HankenGrotesk_400Regular,
@@ -41,12 +42,18 @@ export default function App() {
 
   return (
     <GestureHandlerRootView style={{ flex: 1, backgroundColor: colors.page }}>
-      <StatusBar barStyle="light-content" />
+      <StatusBar barStyle={colors.light ? "dark-content" : "light-content"} />
       <SafeAreaProvider>
-        <RegistryProvider>
-          {(ready || error !== null) && <Home />}
-        </RegistryProvider>
+        {(ready || error !== null) && <Home />}
       </SafeAreaProvider>
     </GestureHandlerRootView>
+  );
+};
+
+export default function App() {
+  return (
+    <RegistryProvider>
+      <Root />
+    </RegistryProvider>
   );
 }

@@ -113,7 +113,7 @@ const DownloadProgress = ({ pending }: { readonly pending: Pending }) => {
       onRequestClose={stop}
     >
       <View style={s.backdrop}>
-        <View style={[s.scrim, { backgroundColor: c.page }]} />
+        <View style={s.scrim} />
         <View
           style={[s.card, { backgroundColor: c.panel, borderColor: c.line }]}
         >
@@ -128,13 +128,13 @@ const DownloadProgress = ({ pending }: { readonly pending: Pending }) => {
             {sentLabel(bytes, size)}
           </Text>
           <View
-            style={[s.track, { backgroundColor: c.well }]}
+            style={[s.track, { backgroundColor: c.line }]}
             accessibilityRole="progressbar"
             accessibilityValue={{ min: 0, max: 100, now: percent }}
           >
             <View
               style={{
-                backgroundColor: c.ink,
+                backgroundColor: c.accent,
                 width: `${percent}%`,
                 height: 4,
               }}
@@ -273,7 +273,7 @@ const s = StyleSheet.create({
     justifyContent: "center",
     padding: 24,
   },
-  scrim: { ...StyleSheet.absoluteFill, opacity: 0.6 },
+  scrim: { ...StyleSheet.absoluteFill, backgroundColor: "rgba(0,0,0,0.60)" },
   card: {
     width: "100%",
     maxWidth: 380,

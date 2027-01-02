@@ -145,7 +145,7 @@ export const Details = ({ app, entry }: DetailsProps) => {
             keep({ id: item.id, kept });
           }}
           value={item.kept}
-          trackColor={{ true: c.dim, false: c.line }}
+          trackColor={{ true: c.track, false: c.line }}
           thumbColor={c.ink}
           style={styles.switch}
         />

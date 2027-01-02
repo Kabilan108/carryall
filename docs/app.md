@@ -14,6 +14,8 @@ Build this first. From Android's share menu, send a link, text or a batch of fil
 
 ## Browsing and saving
 
+The app opens in Black. On Android 12 and later, tap the gear beside Carryall and choose Material You to use Android’s colors and follow light and dark mode. The choice is saved on this device.
+
 - Show Recent and Kept as a thumbnail grid grouped by day. Search opens the version that matched and highlights the match.
 - Start with nothing selected. Picking a file opens a drawer over the grid. Pull it up for details or down to dismiss it. Keep Delete, View and Download within thumb reach at the bottom. Use a red icon for Delete and always ask first.
 - Fit the drawer to the details when a file has no preview. Keep actions at the bottom.

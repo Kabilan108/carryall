@@ -136,16 +136,16 @@ export const Actions = ({ app, entry, onAction }: ActionProps) => {
           }}
           style={[
             styles.action,
-            { flex: 1, backgroundColor: link ? c.ink : c.raise },
+            { flex: 1, backgroundColor: link ? c.accent : c.raise },
           ]}
         >
           {(roomy || link) && (
-            <ExternalLink color={link ? c.page : c.ink} size={18} />
+            <ExternalLink color={link ? c.onAccent : c.ink} size={18} />
           )}
           <Text
             adjustsFontSizeToFit
             numberOfLines={1}
-            style={[styles.label, { color: link ? c.page : c.ink }]}
+            style={[styles.label, { color: link ? c.onAccent : c.ink }]}
           >
             {link ? "Open link" : "View"}
           </Text>
@@ -158,13 +158,13 @@ export const Actions = ({ app, entry, onAction }: ActionProps) => {
             onPress={() => {
               onAction("save", entry);
             }}
-            style={[styles.action, { flex: 1.55, backgroundColor: c.ink }]}
+            style={[styles.action, { flex: 1.55, backgroundColor: c.accent }]}
           >
-            {roomy && <Download size={18} color={c.page} />}
+            {roomy && <Download size={18} color={c.onAccent} />}
             <Text
               adjustsFontSizeToFit
               numberOfLines={1}
-              style={[styles.label, { color: c.page }]}
+              style={[styles.label, { color: c.onAccent }]}
             >
               Download
             </Text>

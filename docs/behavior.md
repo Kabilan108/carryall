@@ -111,6 +111,8 @@ Bodies are streamed. Nothing holds a whole file in memory.
 
 The [Android app](app.md) uses the same items, versions, search and expiry rules. Sharing opens a confirmation sheet. A name collision requires an explicit choice to add a version. The app saves the selected version after checking its size and SHA-256.
 
+Black is the default. On Android 12 and later, Material You uses system colors and follows light and dark mode. Files without a preview open directly to their details.
+
 ## Not in this build
 
 iPad Shortcut, recording transcripts, tagging, ranking models, MCP, Executor, moving the old file service, NAS copy, app icons from APKs.
