@@ -1,4 +1,4 @@
-import { createContext, useEffect, useRef, useState } from "react";
+import { createContext, useLayoutEffect, useRef, useState } from "react";
 import type { LayoutChangeEvent, ViewStyle } from "react-native";
 import type {
   PanGesture,
@@ -52,6 +52,7 @@ export const usePull = (
 ) => {
   const still = useReducedMotion();
   const [expanded, setExpanded] = useState(false);
+  const full = useSharedValue(false);
   const scrollable = compact || expanded;
   const gap = Math.max(24, Math.min(height - 360, Math.round(height * 0.32)));
   const rest = compact ? 0 : 1;
@@ -67,13 +68,15 @@ export const usePull = (
 
   const settle = (next: "expand" | "preview", velocity: number | null) => {
     "worklet";
-    const target = next === "expand" && !compact ? 0 : rest;
+    const expand = next === "expand" && !compact;
+    full.set(expand);
+    const target = expand ? 0 : rest;
     offset.set(
       velocity === null
         ? withTiming(target, opening)
         : withSpring(target, { ...settling, velocity: velocity / gap })
     );
-    scheduleOnRN(setExpanded, next === "expand" && !compact);
+    scheduleOnRN(setExpanded, expand);
   };
 
   const finish = (finished?: boolean) => {
@@ -100,14 +103,22 @@ export const usePull = (
 
   const release = (velocity: number, canceled: boolean) => {
     "worklet";
-    const distance = (offset.get() - (expanded ? 0 : rest)) * gap;
+    const fromFull = !compact && full.get();
+    const position = offset.get() * gap;
+    const distance = position - (fromFull ? 0 : rest * gap);
+
+    if (distance === 0) {
+      return;
+    }
+
     const moved = !canceled && Math.abs(distance) > 1;
 
     const next = afterPull(
-      expanded,
+      fromFull,
       moved ? distance : 0,
       moved ? velocity : 0,
-      gap
+      gap,
+      position - start.get()
     );
 
     if (next === "dismiss") {
@@ -161,9 +172,10 @@ export const usePull = (
     release(velocityY, canceled);
   };
 
-  const unzoomed = useDerivedValue(() => !zoomed.get());
+  const unzoomed = useDerivedValue(() => !gone && !zoomed.get());
 
   const header = usePanGesture({
+    enabled: !gone,
     activeOffsetY,
     failOffsetX,
     maxPointers: 1,
@@ -183,12 +195,21 @@ export const usePull = (
   });
 
   const body = usePanGesture({
+    enabled: !gone,
     activeOffsetY,
     failOffsetX,
     maxPointers: 1,
     onActivate: grab,
     onUpdate: followOrScroll,
-    onDeactivate: drop,
+    onDeactivate: (event) => {
+      "worklet";
+
+      if (scrollable && offset.get() > 0) {
+        scrollTo(details, 0, 0, false);
+      }
+
+      drop(event);
+    },
   });
 
   const scroll = useSimultaneousGestures(body, useNativeGesture({}));
@@ -216,14 +237,16 @@ export const usePull = (
 
   const root = useAnimatedStyle<ViewStyle>(() => ({ opacity: visible.get() }));
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (gone) {
-      close(0);
+      visible.set(withTiming(0, fading, finish));
     } else if (opened.current) {
-      settle(expanded ? "expand" : "preview", null);
+      full.set(false);
+      setExpanded(false);
+      offset.set(rest);
       visible.set(withTiming(1, fading));
     }
-  }, [gone]);
+  }, [compact, gone]);
 
   return {
     close: () => {
@@ -237,10 +260,10 @@ export const usePull = (
       const tall = nativeEvent.layout.height - slack;
       size.set(tall);
 
-      if (!opened.current) {
+      if (!opened.current && !gone) {
         opened.current = true;
         offset.set(tall / gap);
-        offset.set(withTiming(rest, opening));
+        offset.set(withTiming(full.get() ? 0 : rest, opening));
         visible.set(withTiming(1, fading));
       }
     },
@@ -252,7 +275,9 @@ export const usePull = (
     shade,
     sheet,
     toggle: () => {
-      settle(expanded ? "preview" : "expand", null);
+      if (!gone && !compact) {
+        settle(full.get() ? "preview" : "expand", null);
+      }
     },
   };
 };

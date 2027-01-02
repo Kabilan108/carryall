@@ -1,11 +1,12 @@
 import type { RailDay } from "@carryall/client/view/listing";
 import { ChevronsUpDown } from "lucide-react-native";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { FlatList, ViewStyle } from "react-native";
 import { StyleSheet, Text, View } from "react-native";
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 import type { AnimatedRef, SharedValue } from "react-native-reanimated";
 import Animated, {
+  ReduceMotion,
   scrollTo,
   useAnimatedReaction,
   useAnimatedStyle,
@@ -34,7 +35,13 @@ export const wake = (awake: SharedValue<number>) => {
 
 export const rest = (awake: SharedValue<number>) => {
   "worklet";
-  awake.set(withDelay(900, withTiming(0, { duration: 200 })));
+  awake.set(
+    withDelay(
+      900,
+      withTiming(0, { duration: 200, reduceMotion: ReduceMotion.System }),
+      ReduceMotion.Never
+    )
+  );
 };
 
 export const Scrubber = ({
@@ -61,7 +68,16 @@ export const Scrubber = ({
   const [index, setIndex] = useState(0);
   const travel = viewport - handle;
   const range = height - viewport;
-  const day = days[index];
+  const current = Math.min(index, days.length - 1);
+  const day = days[current];
+  const hidden = travel < handle || range <= 0 || !day;
+
+  useEffect(() => {
+    if (hidden && held) {
+      setHeld(false);
+      rest(awake);
+    }
+  }, [awake, held, hidden]);
 
   const fraction = (position: number) => {
     "worklet";
@@ -131,7 +147,7 @@ export const Scrubber = ({
     ],
   }));
 
-  if (travel < handle || range <= 0 || !day) {
+  if (hidden) {
     return null;
   }
 
@@ -159,7 +175,7 @@ export const Scrubber = ({
           collapsable={false}
           onAccessibilityAction={({ nativeEvent }) => {
             const next =
-              index + (nativeEvent.actionName === "increment" ? 1 : -1);
+              current + (nativeEvent.actionName === "increment" ? 1 : -1);
 
             const offset = offsets[next];
 

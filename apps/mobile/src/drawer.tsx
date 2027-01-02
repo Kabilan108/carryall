@@ -51,7 +51,7 @@ const Sheet = ({ app, entry, gone, onAction, onClosed }: SheetProps) => {
   const goBack = useEffectEvent(pull.close);
 
   const showAll = useEffectEvent((reading: boolean) => {
-    if (reading && !compact && !expanded) {
+    if (reading && !gone && !compact && !expanded) {
       toggle();
     }
   });
@@ -69,23 +69,33 @@ const Sheet = ({ app, entry, gone, onAction, onClosed }: SheetProps) => {
       return true;
     });
 
-    Effect.runFork(
-      Effect.promise(() => AccessibilityInfo.isScreenReaderEnabled()).pipe(
-        Effect.tap((reading) =>
-          Effect.sync(() => {
-            showAll(reading);
-          })
-        )
-      )
-    );
-
     return () => {
       back.remove();
     };
   }, []);
 
+  useEffect(
+    () =>
+      gone || compact
+        ? undefined
+        : Effect.runCallback(
+            Effect.promise(() =>
+              AccessibilityInfo.isScreenReaderEnabled()
+            ).pipe(
+              Effect.tap((reading) =>
+                Effect.sync(() => {
+                  showAll(reading);
+                })
+              )
+            )
+          ),
+    [gone, compact]
+  );
+
   return (
     <Animated.View
+      pointerEvents={gone ? "none" : "auto"}
+      importantForAccessibility={gone ? "no-hide-descendants" : "auto"}
       accessibilityViewIsModal
       collapsable={false}
       style={[StyleSheet.absoluteFill, pull.root]}
@@ -221,7 +231,9 @@ export const Drawer = (props: Omit<ActionProps, "entry">) => {
               ? { id: null, version: null }
               : selection
           );
-          setShown(null);
+          setShown((current) =>
+            current?.item.id === shown.item.id ? null : current
+          );
         }}
       />
     )

@@ -18,10 +18,15 @@ export const afterPull = (
   expanded: boolean,
   distance: number,
   velocity: number,
-  gap: number
+  gap: number,
+  travel = distance
 ): "dismiss" | "expand" | "preview" => {
   "worklet";
   const rest = expanded ? "expand" : "preview";
+
+  if (distance * travel < 0 && velocity * travel >= 0) {
+    return rest;
+  }
 
   const flick =
     Math.abs(distance) > 8 && Math.abs(velocity) > 600

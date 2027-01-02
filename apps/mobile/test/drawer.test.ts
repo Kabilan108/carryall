@@ -40,6 +40,13 @@ it("opens details on a pull or flick up and closes one step at a time on the way
   assert.strictEqual(pull(true, 360, 0), "dismiss");
 });
 
+it("does not count unfinished drawer motion against a new drag", () => {
+  assert.strictEqual(afterPull(false, 140, -150, 280, -28), "preview");
+  assert.strictEqual(afterPull(true, 112, -200, 280, -56), "expand");
+  assert.strictEqual(afterPull(false, -80, 0, 280, 35), "preview");
+  assert.strictEqual(afterPull(false, 140, 160, 280, 90), "dismiss");
+});
+
 it("cancels a pull when the finger flicks back", () => {
   assert.strictEqual(afterPull(false, 200, -900, 280), "preview");
   assert.strictEqual(afterPull(false, -200, 900, 280), "preview");
