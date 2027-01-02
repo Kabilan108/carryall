@@ -138,7 +138,6 @@ internal class Download(val request: DownloadRequest) {
     private val client = OkHttpClient.Builder()
       .followRedirects(false)
       .followSslRedirects(false)
-      .retryOnConnectionFailure(false)
       .readTimeout(60, TimeUnit.SECONDS)
       .build()
   }

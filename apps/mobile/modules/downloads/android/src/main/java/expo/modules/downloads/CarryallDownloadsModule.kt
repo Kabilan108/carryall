@@ -34,6 +34,12 @@ class CarryallDownloadsModule : Module() {
       mapOf("packageName" to app.name, "versionCode" to app.versionCode.toDouble())
     }
 
+    AsyncFunction("openInstallSettings") Coroutine { ->
+      withContext(Dispatchers.Main) {
+        appContext.throwingActivity.startActivity(context.installSettings())
+      }
+    }
+
     AsyncFunction("download") Coroutine { request: DownloadRequest ->
       if (active != null) return@Coroutine "busy"
       val download = try {
@@ -62,6 +68,7 @@ class CarryallDownloadsModule : Module() {
 
     var saving = false
     try {
+      if (request.installing && !context.mayRequestInstalls()) return "permission"
       val done = DownloadCache(context.cacheDir).deliver(download, { progress("download", it) }) { file ->
         if (request.mode == "save") {
           saving = true
@@ -102,24 +109,15 @@ class CarryallDownloadsModule : Module() {
 
   private suspend fun open(download: Download, file: File): Boolean {
     val request = download.request
-    val installing = request.isPackage && request.mode != "share"
-    val intent = if (installing) request.installer(context, file) else request.outgoing(context, file)
-    val permitted = !installing || context.mayRequestInstalls()
     val target = when {
-      !permitted -> context.installSettings()
-      request.mode == "share" -> Intent.createChooser(intent, null)
-      else -> intent
+      request.installing -> request.installer(context, file)
+      request.mode == "share" -> Intent.createChooser(request.outgoing(context, file), null)
+      else -> request.outgoing(context, file)
     }
     return withContext(Dispatchers.Main) {
       if (!download.beginHandoff()) return@withContext false
-      try {
-        appContext.throwingActivity.startActivity(target)
-      } catch (error: ActivityNotFoundException) {
-        if (permitted) throw error
-      } catch (error: SecurityException) {
-        if (permitted) throw error
-      }
-      if (!permitted) throw NeedsPermission()
+      if (request.installing && !context.mayRequestInstalls()) throw NeedsPermission()
+      appContext.throwingActivity.startActivity(target)
       true
     }
   }

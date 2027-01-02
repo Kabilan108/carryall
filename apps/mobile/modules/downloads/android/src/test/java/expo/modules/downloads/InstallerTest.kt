@@ -14,6 +14,14 @@ class InstallerTest {
   )
   private val open = update.copy(mode = "open", versionCode = null)
 
+  @Test fun checksInstallPermissionOnlyForInstallerActions() {
+    assertTrue(update.installing)
+    assertTrue(open.installing)
+    assertFalse(open.copy(mode = "save").installing)
+    assertFalse(open.copy(mode = "share").installing)
+    assertFalse(open.copy(fileName = "photo.jpg", mediaType = "image/jpeg").installing)
+  }
+
   @Test fun acceptsOnlyTheClaimedNewerBuildWithTheSameSigners() {
     for (request in listOf(update, open)) {
       assertTrue(request.mayInstall(newer, installed))

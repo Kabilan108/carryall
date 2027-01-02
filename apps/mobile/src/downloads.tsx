@@ -35,6 +35,7 @@ interface Downloads {
   ) => EventSubscription;
   readonly download: (request: DownloadRequest) => Promise<string>;
   readonly installed: () => Installed;
+  readonly openInstallSettings: () => Promise<void>;
   readonly cancel: (id: number) => Promise<void>;
 }
 
@@ -47,8 +48,6 @@ const problems = {
   busy: "Another download is in progress.",
   package:
     "This APK is invalid, or it doesn’t work with this device or the installed app.",
-  permission:
-    "Allow Carryall to install apps in Android’s settings, then come back and try again.",
   noApp: "No app on this device can handle this file.",
   mismatch: "The downloaded file didn’t match the selected version. Try again.",
   missing: "This version is no longer available.",
@@ -69,6 +68,21 @@ const cancel = (id: number) => {
   );
 };
 
+const openInstallSettings = () => {
+  Effect.runFork(
+    Effect.tryPromise(() => downloads.openInstallSettings()).pipe(
+      Effect.catch(() =>
+        Effect.sync(() => {
+          Alert.alert(
+            "Couldn’t open Settings",
+            "In Android Settings, open Install unknown apps and select Carryall."
+          );
+        })
+      )
+    )
+  );
+};
+
 const report = (
   result: typeof Result.Type,
   mode: DownloadRequest["mode"],
@@ -76,6 +90,16 @@ const report = (
 ) => {
   if (result === "done" && mode === "save") {
     ToastAndroid.show("File saved", ToastAndroid.SHORT);
+  } else if (result === "permission") {
+    const action = mode === "update" ? "Update" : "Install";
+    Alert.alert(
+      "Allow installs from Carryall",
+      `In Android Settings, turn on “Allow from this source”. Then return here and tap ${action} again. You can turn the permission off after installation.`,
+      [
+        { text: "Cancel", style: "cancel" },
+        { text: "Open settings", onPress: openInstallSettings },
+      ]
+    );
   } else if (result !== "done" && result !== "cancelled") {
     Alert.alert(
       "Carryall",

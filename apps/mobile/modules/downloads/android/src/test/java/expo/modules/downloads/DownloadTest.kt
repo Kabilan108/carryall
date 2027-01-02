@@ -192,6 +192,41 @@ class DownloadTest {
     assertEquals(1, folder.root.walk().count { it.isFile })
   }
 
+  @Test fun retriesOnAFreshConnectionWhenTheServerClosesAReusedOne() {
+    ServerSocket(0, 2, InetAddress.getByName("127.0.0.1")).use { server ->
+      server.soTimeout = 5000
+      val request = base.copy(mode = "save", origin = "http://127.0.0.1:${server.localPort}")
+      val requests = mutableListOf<String>()
+      val responder = thread(isDaemon = true) {
+        for (connection in listOf("first", "second")) {
+          server.accept().use { socket ->
+            socket.soTimeout = 5000
+            val reader = socket.getInputStream().bufferedReader()
+            fun receive() {
+              requests += "$connection ${reader.readLine()}"
+              while (!reader.readLine().isNullOrEmpty()) {}
+            }
+            receive()
+            socket.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabc".toByteArray())
+            if (connection == "first") receive()
+          }
+        }
+      }
+      repeat(2) {
+        assertTrue(runBlocking {
+          DownloadCache(folder.root).deliver(Download(request), {}) { file ->
+            assertEquals("abc", file.readText())
+            true
+          }
+        })
+      }
+      responder.join(5000)
+      assertFalse(responder.isAlive)
+      val line = "GET ${request.path} HTTP/1.1"
+      assertEquals(listOf("first $line", "first $line", "second $line"), requests)
+    }
+  }
+
   @Test fun refusesRedirectsAndPartialResponsesWithoutFollowingThem() {
     for ((code, description) in listOf(
       302 to "Found\r\nLocation: /another",

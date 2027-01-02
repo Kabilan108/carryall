@@ -17,6 +17,9 @@ private const val SIGNERS = PackageManager.GET_SIGNATURES or PackageManager.GET_
 
 internal data class AppPackage(val name: String, val versionCode: Long, val signers: Set<String>)
 
+internal val DownloadRequest.installing: Boolean
+  get() = isPackage && (mode == "open" || mode == "update")
+
 internal fun DownloadRequest.mayInstall(candidate: AppPackage, installed: AppPackage): Boolean {
   if (candidate.signers.isEmpty()) return false
   if (mode == "open" && candidate.name != installed.name) return true
@@ -36,7 +39,7 @@ internal fun DownloadRequest.installer(
   file: File,
   installed: AppPackage = context.installedPackage(),
 ): Intent {
-  require(isPackage && (mode == "open" || mode == "update"))
+  require(installing)
   val candidate = context.packageManager.getPackageArchiveInfo(file.path, SIGNERS)?.toAppPackage()
   if (candidate == null || !mayInstall(candidate, installed)) throw InvalidPackage()
   val uri = context.outgoingUri(file)
