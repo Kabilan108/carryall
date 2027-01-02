@@ -27,7 +27,7 @@ The app opens in Black. On Android 12 and later, tap the gear beside Carryall an
 
 ## Installing and updating
 
-Download the first APK from the Carryall web page. Once installed, Carryall can also open an APK in Android's installer. If Android blocks installs from Carryall, explain how to allow them before downloading the APK. Offer to open Settings. Return to Carryall and tap Update or Install again. Android asks for confirmation. You can turn the permission off afterward.
+Download the first APK from the Carryall web page. Once installed, Carryall can also open an APK in Android's installer. If Android blocks installs from Carryall, explain how to allow them before downloading the APK. Offer to open Settings. Return to Carryall and tap Update in the banner or View in the file drawer again. Android asks for confirmation. You can turn the permission off afterward.
 
 Publish signed releases with `carry put --update carryall-app --keep`. Name each file `carryall-<version code>.apk`, such as `carryall-12.apk`. Check for updates without downloading the APK. The app reads the version code from the newest version's name and offers it only when it is newer and the ETag on `/carryall-app/latest` is that version's SHA-256. Development builds never offer updates. Dismissing an update hides that build until the app restarts. Check the downloaded hash, package ID, version code and signing certificate before opening the installer. Preserve local data across updates.
 

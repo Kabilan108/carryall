@@ -91,7 +91,7 @@ const report = (
   if (result === "done" && mode === "save") {
     ToastAndroid.show("File saved", ToastAndroid.SHORT);
   } else if (result === "permission") {
-    const action = mode === "update" ? "Update" : "Install";
+    const action = mode === "update" ? "Update" : "View";
     Alert.alert(
       "Allow installs from Carryall",
       `In Android Settings, turn on “Allow from this source”. Then return here and tap ${action} again. You can turn the permission off after installation.`,
