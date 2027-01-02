@@ -5,7 +5,7 @@
 }:
 stdenvNoCC.mkDerivation {
   pname = "carryall-dependencies";
-  version = "0.1.1";
+  version = "0.2.0";
 
   src = lib.fileset.toSource {
     root = ../.;
@@ -25,7 +25,7 @@ stdenvNoCC.mkDerivation {
   buildPhase = ''
     runHook preBuild
     export HOME=$TMPDIR
-    bun install --frozen-lockfile --ignore-scripts --no-progress
+    bun install --frozen-lockfile --ignore-scripts --no-progress --filter "!@carryall/mobile"
     runHook postBuild
   '';
 
@@ -37,5 +37,5 @@ stdenvNoCC.mkDerivation {
   '';
 
   outputHashMode = "recursive";
-  outputHash = "sha256-0gXbso0lRCGMbfiftrs8WEWf2C80zx+tKiJdnGC5zDY=";
+  outputHash = "sha256-5ZSIBnWu3VKPD4fR+sAamn55Ci8h2yspYUkolwtRvHA=";
 }

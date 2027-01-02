@@ -277,6 +277,17 @@ describe("files", () => {
   it("only links to web addresses", () => {
     assert.strictEqual(linkTo("https://a.example/b"), "https://a.example/b");
     assert.isNull(linkTo("data:text/html,<b>"));
+
+    const file = item("notes", [version(1, 0)], {
+      kind: "file",
+      url: "https://example.org/",
+    });
+
+    assert.isNull(webAddress(file));
+    assert.match(
+      linksOf(file, newestVersion(file), "https://carryall")[0].url,
+      /^https:\/\/carryall\/f\//u
+    );
   });
 
   it("finds the newest version whatever the order", () => {

@@ -9,6 +9,12 @@
       "stopOnSettle": true
     },
     {
+      "name": "Dev Android",
+      "command": "direnv exec . bun run dev:android",
+      "icon": "play",
+      "stopOnSettle": true
+    },
+    {
       "name": "Setup Worktree",
       "command": "direnv allow && direnv exec . bun install --frozen-lockfile",
       "icon": "configure",

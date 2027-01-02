@@ -30,6 +30,7 @@ Bodies are streamed. Nothing holds a whole file in memory.
 - `kept: true` on an upload keeps the item. `kept: false` never un-keeps an existing item.
 - Aliases in `reservedAliases` are refused.
 - Links are items of kind `link`, with the URL in `url` and as the contents. Only `http` and `https`.
+- `addLink` accepts an optional UUID v4 `requestId`. While the item exists, repeating that ID with the same normalized URL returns the current item unchanged. A different URL gets `Refused`. A new ID or no ID creates a separate item.
 - The item list is newest first by `updatedAt`. `revision` goes up on every visible change, including finished background work. `list?since=<current revision>` returns `items: null`.
 
 ## Cleanup
@@ -106,6 +107,12 @@ Bodies are streamed. Nothing holds a whole file in memory.
 - `rm` with an ID, alias or latest link deletes the entire item. A file link or `--version` selects one version. If several items or versions match, `rm` refuses to delete any of them.
 - Results go to stdout. Progress and errors go to stderr. Failures exit nonzero. In JSON, `kind` is `folder` for a folder version, and `get` adds the saved `path`. With `--json`, the CLI suppresses progress and writes errors as `{"error":{"code":"…","message":"…"}}`.
 
+## Android
+
+The [Android app](app.md) uses the same items, versions, search and expiry rules. Sharing opens a confirmation sheet. A name collision requires an explicit choice to add a version. The app saves the selected version after checking its size and SHA-256.
+
+Black is the default. On Android 12 and later, Material You uses system colors and follows light and dark mode. Files without a preview open directly to their details.
+
 ## Not in this build
 
-Phone app, iPad Shortcut, recording transcripts, tagging, ranking models, MCP, Executor, moving the old file service, NAS copy, app icons from APKs.
+iPad Shortcut, recording transcripts, tagging, ranking models, MCP, Executor, moving the old file service, NAS copy, app icons from APKs.

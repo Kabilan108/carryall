@@ -5,6 +5,7 @@ import {
   pagePath,
   thumbnailPath,
 } from "@carryall/contracts/routes";
+import { Array, Order } from "effect";
 
 import { plural } from "./days.ts";
 import { sizeLabel } from "./sizes.ts";
@@ -79,7 +80,9 @@ export const typeOf = (item: Item, version: Version): FileType => {
 };
 
 export const newestFirst = (item: Item): readonly Version[] =>
-  item.versions.toSorted((left, right) => right.number - left.number);
+  Array.sort(item.versions, (left: Version, right: Version) =>
+    Order.Number(right.number, left.number)
+  );
 
 export const newestVersion = (item: Item): Version => {
   let [newest] = item.versions;
@@ -159,7 +162,9 @@ export const downloadLabel = (type: FileType): string => {
 };
 
 export const webAddress = (item: Item): string | null =>
-  item.url !== null && /^https?:\/\//iu.test(item.url) ? item.url : null;
+  item.kind === "link" && item.url !== null && /^https?:\/\//iu.test(item.url)
+    ? item.url
+    : null;
 
 const drawableImage = /^image\/(?:png|jpeg|gif|webp|avif|bmp)\b/u;
 

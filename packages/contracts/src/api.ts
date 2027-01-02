@@ -76,6 +76,7 @@ export class ItemsGroup extends HttpApiGroup.make("items")
         url: Schema.String,
         addedBy: Sender,
         kept: Schema.Boolean,
+        requestId: Schema.optionalKey(Schema.String.check(Schema.isUUID(4))),
       }),
       success: Item,
       error: Refused,

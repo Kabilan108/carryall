@@ -5,6 +5,7 @@ import type {
   Sender,
   Version,
 } from "@carryall/contracts/domain";
+import { Array, Order } from "effect";
 
 import type { Place } from "./days.ts";
 import { dayName, dayOf, lifetimeDays, plural, shortDayName } from "./days.ts";
@@ -130,8 +131,10 @@ export const machineTabs = (
     counts.set(from, (counts.get(from) ?? 0) + 1);
   }
 
-  const machines = [...counts].toSorted(([left], [right]) =>
-    left.localeCompare(right, "en", { sensitivity: "base" })
+  const machines = Array.sort(
+    counts,
+    ([left]: [string, number], [right]: [string, number]) =>
+      Order.Number(left.localeCompare(right, "en", { sensitivity: "base" }), 0)
   );
 
   return [
@@ -148,8 +151,8 @@ export const groupByDay = (
   const today = dayOf(place, now);
   const days = new Map<number, Entry[]>();
 
-  const newestAdded = entries.toSorted(
-    (left, right) => right.version.createdAt - left.version.createdAt
+  const newestAdded = Array.sort(entries, (left: Entry, right: Entry) =>
+    Order.Number(right.version.createdAt, left.version.createdAt)
   );
 
   for (const entry of newestAdded) {

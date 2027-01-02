@@ -5,6 +5,7 @@ import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import { Carryall } from "../api.ts";
+import { dayOf } from "../view/days.ts";
 import { newestVersion } from "../view/files.ts";
 import type { Entry, Filters } from "../view/listing.ts";
 import {
@@ -25,6 +26,7 @@ import type { Platform } from "./platform.ts";
 import type { Answer } from "./search.ts";
 import { createSearch } from "./search.ts";
 import { createTransfers } from "./transfers.ts";
+import { createUpdates } from "./updates.ts";
 
 export interface Selection {
   readonly id: ItemId | null;
@@ -52,6 +54,13 @@ export interface TextSpot {
   readonly words: string;
 }
 
+interface DatedItems {
+  readonly known: readonly Item[];
+  readonly now: number;
+  readonly recentCount: number;
+  readonly today: number;
+}
+
 const nothingSelected: Selection = { id: null, version: null };
 
 const textPreviewBytes = 200_000;
@@ -61,6 +70,9 @@ const firstLinesBytes = 2048;
 const noKinds: Status["deviceKinds"] = {};
 
 const nothingFound: Answer = { hits: [], words: "" };
+
+const newestEntries = (known: readonly Item[]): readonly Entry[] =>
+  known.map((item) => entryOf(item, newestVersion(item)));
 
 export const createApp = (platform: Platform) => {
   const { origin, place } = platform;
@@ -79,16 +91,33 @@ export const createApp = (platform: Platform) => {
     selection
   );
 
-  const listFor = (get: Atom.AtomContext, { hits, words }: Answer) => {
+  const dated = Atom.make((get): DatedItems => {
     const known = get(items.listing).items;
     const now = get(items.now);
+
+    return {
+      known,
+      now,
+      recentCount: inView(newestEntries(known), noFilters, recentSince(now))
+        .length,
+      today: dayOf(place, now),
+    };
+  }).pipe(
+    Atom.withEquality<DatedItems>(
+      (before, after) =>
+        before.known === after.known &&
+        before.recentCount === after.recentCount &&
+        before.today === after.today
+    )
+  );
+
+  const listFor = (get: Atom.AtomContext, { hits, words }: Answer) => {
+    const { known, now } = get(dated);
     const wanted = get(filters);
     const searching = words !== "";
 
     const inPlace = inView(
-      searching
-        ? foundFiles(known, hits)
-        : known.map((item) => entryOf(item, newestVersion(item))),
+      searching ? foundFiles(known, hits) : newestEntries(known),
       wanted,
       searching ? 0 : recentSince(now)
     );
@@ -249,7 +278,7 @@ export const createApp = (platform: Platform) => {
     platform.copy(text).pipe(
       Effect.andThen(notices.announce(done)),
       Effect.catchTag("CopyFailed", () =>
-        notices.complain("This browser didn’t allow copying")
+        notices.complain("Couldn’t copy to the clipboard")
       )
     );
 
@@ -338,6 +367,7 @@ export const createApp = (platform: Platform) => {
   return {
     ...items,
     ...transfers,
+    ...createUpdates(runtime, items, origin),
     contents,
     contentsOf,
     copyLink,
@@ -357,6 +387,7 @@ export const createApp = (platform: Platform) => {
     origin,
     place,
     query: setQuery,
+    searchAnswer: search.answer,
     selected,
     selection,
     textPreview,

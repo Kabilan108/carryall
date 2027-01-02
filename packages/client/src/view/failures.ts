@@ -38,7 +38,7 @@ export const failureText = (failure: Failure): string =>
       HashMismatch: () => "The file changed on the way. Try again",
       NotFound: () => "That file is no longer in Carryall",
       Refused: ({ reason }) => reason,
-      SchemaError: () => "Carryall sent something this page can’t read. Reload",
+      SchemaError: () => "Couldn’t read the response from Carryall. Try again",
       TransferFailed: ({ status }) =>
         status === 507 ? driveFull : "The connection dropped",
       UploadIncomplete: () => "The upload stopped early. Try again",

@@ -7,6 +7,7 @@ import {
 } from "@carryall/contracts/routes";
 import { assert, describe, it } from "@effect/vitest";
 import { Effect, FileSystem, Predicate, Result } from "effect";
+import { HttpClient, HttpClientRequest } from "effect/http";
 import { TestClock } from "effect/testing";
 
 import { Target } from "../src/items.ts";
@@ -15,15 +16,24 @@ import {
   alias,
   bytes,
   createUpload,
+  filesIn,
   newAlias,
   put,
   request,
   sendContent,
   settled,
+  sha256,
   startServer,
   temporaryFolder,
   upload,
 } from "./harness.ts";
+
+const linkRequest = {
+  addedBy: "you",
+  kept: true,
+  requestId: "1f85d383-46be-4397-84a2-4d63843d6e95",
+  url: "https://example.com/",
+} as const;
 
 describe("items", () => {
   it.effect("stay separate even with the same name and contents", () =>
@@ -348,6 +358,124 @@ describe("items", () => {
       }).pipe(Effect.flip);
 
       assert.strictEqual(version._tag, "Refused");
+    }).pipe(Effect.provide(TestPlatform))
+  );
+
+  it.effect("create one link when copies of a request arrive together", () =>
+    Effect.gen(function* test() {
+      const folder = yield* temporaryFolder;
+      const server = yield* startServer(folder);
+      const { requestId, ...unkeyed } = linkRequest;
+      const first = yield* server.api.items.addLink({ payload: unkeyed });
+      yield* settled(server, first.id);
+      const second = yield* server.api.items.addLink({ payload: unkeyed });
+      assert.notStrictEqual(first.id, second.id);
+      const before = yield* server.api.items.list({ query: {} });
+
+      const copies = yield* Effect.forEach(
+        [requestId, requestId.toUpperCase(), requestId, requestId],
+        (id) =>
+          server.api.items.addLink({ payload: { ...unkeyed, requestId: id } }),
+        { concurrency: "unbounded" }
+      );
+
+      const after = yield* server.api.items.list({ query: {} });
+      assert.strictEqual(after.revision, before.revision + 1);
+      assert.strictEqual(after.items?.length, 3);
+      assert.strictEqual(new Set(copies.map(({ id }) => id)).size, 1);
+      assert.isTrue(copies.every(({ versions }) => versions.length === 1));
+      assert.deepStrictEqual(yield* filesIn(`${folder}/uploads`), []);
+
+      const another = yield* server.api.items.addLink({
+        payload: { ...unkeyed, requestId: first.id },
+      });
+
+      assert.notStrictEqual(another.id, first.id);
+      assert.notStrictEqual(another.id, copies[0]?.id);
+    }).pipe(Effect.provide(TestPlatform))
+  );
+
+  it.effect("return the current link on retry after a restart", () =>
+    Effect.gen(function* test() {
+      const folder = yield* temporaryFolder;
+
+      const current = yield* Effect.gen(function* beforeRestart() {
+        const server = yield* startServer(folder);
+
+        const { id } = yield* server.api.items.addLink({
+          payload: linkRequest,
+        });
+
+        yield* settled(server, id);
+
+        return yield* server.api.items.update({
+          params: { id },
+          payload: { alias: Alias.make("saved"), kept: false },
+        });
+      }).pipe(Effect.scoped);
+
+      yield* TestClock.adjust("1 minute");
+      const server = yield* startServer(folder);
+      const before = yield* server.api.items.list({ query: {} });
+
+      const retry = yield* server.api.items.addLink({
+        payload: { ...linkRequest, url: "https://EXAMPLE.com:443" },
+      });
+
+      assert.deepStrictEqual(retry, current);
+      const other = "https://example.com/#different";
+
+      const refused = yield* server.api.items
+        .addLink({
+          payload: { ...linkRequest, url: other },
+        })
+        .pipe(Effect.flip);
+
+      assert.strictEqual(refused._tag, "Refused");
+      assert.deepStrictEqual(
+        yield* server.api.items.list({ query: {} }),
+        before
+      );
+      assert.deepStrictEqual(yield* filesIn(`${folder}/uploads`), []);
+      const blobs = yield* filesIn(`${folder}/blobs`);
+      assert.isFalse(blobs.some((name) => name.endsWith(sha256(other))));
+
+      yield* server.api.items.remove({ params: { id: current.id } });
+
+      const recreated = yield* server.api.items.addLink({
+        payload: linkRequest,
+      });
+
+      assert.isTrue(recreated.kept);
+      assert.isNull(recreated.alias);
+    }).pipe(Effect.provide(TestPlatform))
+  );
+
+  it.effect("require a UUID v4 when a link request ID is present", () =>
+    Effect.gen(function* test() {
+      const server = yield* startServer(yield* temporaryFolder);
+
+      for (const requestId of [
+        null,
+        "invalid",
+        "1f85d383-46be-7397-84a2-4d63843d6e95",
+        "1f85d383-46be-4397-04a2-4d63843d6e95",
+      ]) {
+        const { status } = yield* HttpClientRequest.post(
+          `${server.url}/api/links`
+        ).pipe(
+          HttpClientRequest.setHeader("x-carryall", "1"),
+          HttpClientRequest.bodyJsonUnsafe({ ...linkRequest, requestId }),
+          HttpClient.execute
+        );
+
+        assert.strictEqual(status, 400);
+      }
+
+      assert.deepStrictEqual(
+        (yield* server.api.items.list({ query: {} })).items,
+        []
+      );
     }).pipe(Effect.provide(TestPlatform))
   );
 
