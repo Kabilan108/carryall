@@ -64,6 +64,12 @@ class CarryallTransfersModule : Module() {
     }
 
     AsyncFunction("discard") { batch: String -> store.discard(batch) }
+    AsyncFunction("returnToSender") Coroutine { batch: String ->
+      val waiting = withContext(Dispatchers.IO) { store.hasDrafts() }
+      withContext(Dispatchers.Main) {
+        if (shareReturn.take(batch) && !waiting) appContext.currentActivity?.moveTaskToBack(true)
+      }
+    }
     AsyncFunction("reserving") { token: String -> store.reserving(token) }
     AsyncFunction("started") { token: String, uploadId: String -> store.started(token, uploadId) }
 

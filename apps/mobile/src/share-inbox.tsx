@@ -352,6 +352,10 @@ const ShareSheet = ({
   const { kept, setKept, canName, alreadyKept, options, changed, updating } =
     choices;
 
+  const returnToSender = Effect.promise(() =>
+    transfers.returnToSender(first.batch)
+  );
+
   const blocked = options === null || busy;
   const track = { false: c.line, true: c.track };
 
@@ -364,7 +368,9 @@ const ShareSheet = ({
       finishEdit();
     } else {
       run(
-        Effect.promise(() => transfers.discard(first.batch)),
+        Effect.promise(() => transfers.discard(first.batch)).pipe(
+          Effect.andThen(returnToSender)
+        ),
         "Couldn’t discard this share."
       );
     }
@@ -386,7 +392,8 @@ const ShareSheet = ({
             )
           )
         ),
-        Effect.tap(() => Effect.sync(finishEdit))
+        Effect.tap(() => Effect.sync(finishEdit)),
+        Effect.andThen(returnToSender)
       ),
       "Couldn’t start the upload. Try again."
     );

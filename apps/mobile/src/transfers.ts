@@ -39,6 +39,7 @@ interface Transfers {
   readonly importFiles: (uris: string[]) => Promise<boolean>;
   readonly enqueue: (ids: string[], options: string) => Promise<void>;
   readonly discard: (batch: string) => Promise<void>;
+  readonly returnToSender: (batch: string) => Promise<void>;
   readonly reserving: (attempt: string) => Promise<void>;
   readonly started: (attempt: string, uploadId: string) => Promise<void>;
   readonly sendRange: (

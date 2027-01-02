@@ -65,7 +65,7 @@ internal class TransferStore(root: File) : AutoCloseable {
     files.listFiles()?.filterNot { it.name in ids }?.forEach { it.delete() }
   }
 
-  fun stage(sources: List<Source>, staging: Staging = Staging()) {
+  fun stage(sources: List<Source>, staging: Staging = Staging()): String {
     require(sources.isNotEmpty()) { "No files to share" }
     val batch = UUID.randomUUID().toString()
     try {
@@ -95,6 +95,7 @@ internal class TransferStore(root: File) : AutoCloseable {
         }
         changes.value++
       }
+      return batch
     } catch (error: Exception) {
       staging.discard()
       val full = generateSequence<Throwable>(error) { it.cause }.any {
@@ -125,6 +126,10 @@ internal class TransferStore(root: File) : AutoCloseable {
         }
       }
     }
+
+  @Synchronized
+  fun hasDrafts(): Boolean =
+    db.rawQuery("SELECT 1 FROM transfers WHERE state = 'draft' LIMIT 1", null).use { it.moveToFirst() }
 
   @Synchronized
   fun discard(batch: String) {

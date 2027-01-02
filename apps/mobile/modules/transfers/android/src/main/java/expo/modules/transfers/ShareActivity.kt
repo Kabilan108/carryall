@@ -70,6 +70,7 @@ class ShareActivity : Activity() {
   }
 
   private var pending: Import? = null
+  private var resumed = false
   override fun onRetainNonConfigurationInstance(): Any? = pending
 
   override fun onCreate(savedInstanceState: Bundle?) {
@@ -88,16 +89,28 @@ class ShareActivity : Activity() {
     val work = existing ?: Import(applicationContext, intent)
     pending = work
     scope.launch {
-      val error = work.result.await().exceptionOrNull()
-      if (error == null) {
+      work.result.await().onSuccess { batch ->
         setResult(RESULT_OK)
-        packageManager.getLaunchIntentForPackage(packageName)?.let { startActivity(it) }
-      } else {
+        packageManager.getLaunchIntentForPackage(packageName)?.let {
+          if (resumed) shareReturn.expect(batch)
+          startActivity(it)
+        }
+      }.onFailure { error ->
         val message = if (error is InsufficientSpace) error.message else "Could not save this share"
         Toast.makeText(this@ShareActivity, message, Toast.LENGTH_LONG).show()
       }
       finish()
     }
+  }
+
+  override fun onResume() {
+    super.onResume()
+    resumed = true
+  }
+
+  override fun onPause() {
+    resumed = false
+    super.onPause()
   }
 
   override fun finish() {
