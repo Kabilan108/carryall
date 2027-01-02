@@ -23,6 +23,7 @@ import type { ComponentRef } from "react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   BackHandler,
+  I18nManager,
   Keyboard,
   Pressable,
   ScrollView,
@@ -206,11 +207,12 @@ export const Header = ({ app }: { readonly app: App }) => {
   const switchWidth = 8 + 2 * (22 + 51 * Math.max(1, fontScale));
   const stack = width - left - right < 118 * fontScale + switchWidth + 80;
   const [kept, openPlace] = useAtom(app.openPlace);
+  const end = I18nManager.isRTL ? "-100%" : "100%";
 
   const indicator = useAnimatedStyle(() => ({
     transform: [
       {
-        translateX: withTiming(kept ? "100%" : "0%", {
+        translateX: withTiming(kept ? end : "0%", {
           duration: 240,
           easing: drawerCurve,
         }),

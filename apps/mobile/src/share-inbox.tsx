@@ -337,11 +337,13 @@ const ShareSheet = ({
   first,
   batch,
   finishEdit,
+  onFinished,
 }: {
   readonly app: App;
   readonly first: Job;
   readonly batch: readonly Job[];
   readonly finishEdit: () => void;
+  readonly onFinished: (batch: string) => void;
 }) => {
   const c = useTheme();
   const bottom = useBottomInset();
@@ -352,9 +354,13 @@ const ShareSheet = ({
   const { kept, setKept, canName, alreadyKept, options, changed, updating } =
     choices;
 
-  const returnToSender = Effect.promise(() =>
-    transfers.returnToSender(first.batch)
-  );
+  const finished = Effect.sync(() => {
+    if (editing) {
+      finishEdit();
+    } else {
+      onFinished(first.batch);
+    }
+  });
 
   const blocked = options === null || busy;
   const track = { false: c.line, true: c.track };
@@ -369,7 +375,7 @@ const ShareSheet = ({
     } else {
       run(
         Effect.promise(() => transfers.discard(first.batch)).pipe(
-          Effect.andThen(returnToSender)
+          Effect.andThen(finished)
         ),
         "Couldn’t discard this share."
       );
@@ -392,8 +398,7 @@ const ShareSheet = ({
             )
           )
         ),
-        Effect.tap(() => Effect.sync(finishEdit)),
-        Effect.andThen(returnToSender)
+        Effect.andThen(finished)
       ),
       "Couldn’t start the upload. Try again."
     );
@@ -406,7 +411,7 @@ const ShareSheet = ({
   return (
     <Modal
       transparent
-      animationType="fade"
+      animationType="none"
       statusBarTranslucent
       onRequestClose={close}
     >
@@ -590,6 +595,7 @@ export const ShareInbox = ({ app }: { readonly app: App }) => {
   const jobs = useJobs();
   const showingDetails = useAtomValue(app.selected, (entry) => entry !== null);
   const [editing, setEditing] = useState<string | null>(null);
+  const [finished, setFinished] = useState<string | null>(null);
   const c = useTheme();
   const insets = useSafeAreaInsets();
 
@@ -598,12 +604,37 @@ export const ShareInbox = ({ app }: { readonly app: App }) => {
   );
 
   const first = failed ?? jobs.find((job) => job.state === "draft");
+  const visibleBatch = first?.batch;
+
+  useEffect(() => {
+    let frame: number | undefined;
+
+    if (finished !== null && visibleBatch !== finished) {
+      frame = requestAnimationFrame(() => {
+        setFinished(null);
+
+        if (visibleBatch === undefined) {
+          report(
+            Effect.promise(() => transfers.returnToSender(finished)),
+            "Couldn’t return to the previous app."
+          );
+        }
+      });
+    }
+
+    return () => {
+      if (frame !== undefined) {
+        cancelAnimationFrame(frame);
+      }
+    };
+  }, [visibleBatch, finished]);
 
   if (first) {
     return (
       <ShareSheet
         key={failed?.id ?? first.batch}
         first={first}
+        onFinished={setFinished}
         finishEdit={() => {
           setEditing((current) => (current === first.id ? null : current));
         }}

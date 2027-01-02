@@ -14,6 +14,7 @@ import { useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   AppState,
+  I18nManager,
   KeyboardAvoidingView,
   Pressable,
   ScrollView,
@@ -187,7 +188,7 @@ export const Gallery = ({ app, onAdd, update }: GalleryProps): ReactNode => {
 
   const move = (step: number) => {
     const index = machines.findIndex(({ from }) => from === filters.from);
-    const next = machines[index + step];
+    const next = machines[index + (I18nManager.isRTL ? -step : step)];
 
     if (index !== -1 && next) {
       setFilters({ ...filters, from: next.from });
