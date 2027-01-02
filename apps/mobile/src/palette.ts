@@ -10,6 +10,7 @@ export interface Theme {
   readonly panel: string;
   readonly raise: string;
   readonly red: string;
+  readonly selection: string;
   readonly track: string;
   readonly well: string;
 }
@@ -28,6 +29,7 @@ export const black: Theme = {
   panel: "#101010",
   raise: "#242424",
   red: "#ff8078",
+  selection: "#f5f5f555",
   track: "#a3a3a3",
   well: "#171717",
 };
@@ -39,8 +41,10 @@ export const materialYou = (
   const pick = (palette: Palette, day: number, night: number) =>
     tone(palette, light ? day : night);
 
+  const accent = pick("accent1", 40, 80);
+
   return {
-    accent: pick("accent1", 40, 80),
+    accent,
     amber: light ? "#775600" : "#efbb55",
     dim: pick("neutral2", 30, 70),
     ink: pick("neutral1", 10, 90),
@@ -51,6 +55,7 @@ export const materialYou = (
     panel: pick("neutral1", 94, 12),
     raise: pick("accent2", 90, 25),
     red: light ? "#ba1a1a" : "#ffb4ab",
+    selection: `${accent}55`,
     track: pick("accent1", 50, 50),
     well: pick("neutral1", 92, 17),
   };
