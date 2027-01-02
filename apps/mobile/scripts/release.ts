@@ -4,6 +4,7 @@ import { ChildProcess } from "effect/process";
 
 import { CannotStart, folder, runDev, tryLock } from "../../server/dev/main.ts";
 import { appConfig, Release } from "../app.config.ts";
+import packageJson from "../package.json" with { type: "json" };
 import { mobile, run } from "./dev-apk.ts";
 import type { Abi } from "./dev-apk.ts";
 
@@ -284,7 +285,7 @@ export const release = Command.make(
     yield* fs.copyFile(apk, output);
 
     yield* Console.log(`Test only. Sign outside the project shell before distribution.
-${variant} 0.1.${code} (${abi}) ${origin}
+${variant} ${packageJson.version} (code ${code}) (${abi}) ${origin}
 ${output}`);
 
     return yield* Effect.void;
@@ -292,5 +293,5 @@ ${output}`);
 );
 
 if (import.meta.main) {
-  runDev(Command.run(release, { version: "0.1.0" }));
+  runDev(Command.run(release, { version: packageJson.version }));
 }

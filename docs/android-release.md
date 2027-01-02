@@ -76,7 +76,7 @@ Both commands require these four flags.
 
 - `--variant` sets `APP_VARIANT` to `preview` or `production`.
 - `--origin` sets `EXPO_PUBLIC_CARRYALL_URL`. Use a lowercase host, decimal IPv4 octets and no trailing slash. Omit the default port. Production rejects loopback.
-- `--code` sets `ANDROID_VERSION_CODE`. Choose a decimal integer from 1 through 2100000000 with no leading zero. Increase it for each published build. Android shows `0.1.<code>` as the version name.
+- `--code` sets `ANDROID_VERSION_CODE`. Choose a decimal integer from 1 through 2100000000 with no leading zero. Increase it for each published build. Android shows the mobile package version (`0.2.0`) independently of the build code.
 - `--abi` selects the CPU architecture. Use `arm64-v8a` for the phone, `x86_64` for an Intel or AMD emulator, or `both` for one APK with both architectures.
 
 Each run starts a clean Expo prebuild and assembles the Gradle release with its own Metro cache. It checks the package, label, version, debug flag, architectures, cleartext policy and URL scheme in the APK. It also checks the full origin in the embedded Hermes string table. Use the path printed on success under `.data/release-*/`. Each run gets its own directory, even when only the origin changes.
@@ -101,7 +101,7 @@ apksigner verify --print-certs "$signed"
 aapt dump badging "$signed"
 ```
 
-Compare the certificate SHA-256 with the trusted release fingerprint. Confirm package `dev.kabilan.carryall`, version code `42`, version name `0.1.42` and the requested architectures. Keep development, preview and debug-signed builds off the live `carryall-app` alias.
+Compare the certificate SHA-256 with the trusted release fingerprint. Confirm package `dev.kabilan.carryall`, version code `42`, version name `0.2.0` and the requested architectures. Keep development, preview and debug-signed builds off the live `carryall-app` alias.
 
 ## Update metadata
 

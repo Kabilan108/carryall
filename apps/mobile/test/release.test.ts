@@ -81,19 +81,19 @@ describe("Android releases", () => {
     assert.strictEqual(dev.name, "Carryall Dev");
     assert.strictEqual(dev.scheme, "carryall-dev");
     assert.strictEqual(dev.android?.package, "dev.kabilan.carryall.dev");
-    assert.strictEqual(dev.version, "0.1.0");
+    assert.strictEqual(dev.version, "0.2.0");
     assert.isUndefined(dev.android?.versionCode);
 
     assert.strictEqual(test.name, "Carryall Preview");
     assert.strictEqual(test.scheme, "carryall-preview");
     assert.strictEqual(test.android?.package, "dev.kabilan.carryall.preview");
-    assert.strictEqual(test.version, "0.1.1");
+    assert.strictEqual(test.version, "0.2.0");
     assert.strictEqual(test.android?.versionCode, 1);
 
     assert.strictEqual(prod.name, "Carryall");
     assert.strictEqual(prod.scheme, "carryall");
     assert.strictEqual(prod.android?.package, "dev.kabilan.carryall");
-    assert.strictEqual(prod.version, "0.1.2100000000");
+    assert.strictEqual(prod.version, "0.2.0");
     assert.strictEqual(prod.android?.versionCode, 2_100_000_000);
 
     for (const config of [dev, test, prod]) {
@@ -328,7 +328,7 @@ describe("Android releases", () => {
   });
 
   it("checks the built APK against the requested release", () => {
-    const badging = `package: name='dev.kabilan.carryall.preview' versionCode='1' versionName='0.1.1' platformBuildVersionCode='37'
+    const badging = `package: name='dev.kabilan.carryall.preview' versionCode='1' versionName='0.2.0' platformBuildVersionCode='37'
 application-label:'Carryall Preview'
 native-code: 'x86_64'`;
 

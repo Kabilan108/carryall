@@ -3,6 +3,8 @@ import { env } from "node:process";
 import { Schema } from "effect";
 import type { ExpoConfig } from "expo/config";
 
+import packageJson from "./package.json" with { type: "json" };
+
 const identity = {
   development: {
     name: "Carryall Dev",
@@ -85,7 +87,7 @@ export const appConfig = (
     icon: "./assets/icon.png",
     backgroundColor: "#000000",
     userInterfaceStyle: "dark",
-    version: `0.1.${versionCode}`,
+    version: packageJson.version,
     platforms: ["android"],
     scheme: app.scheme,
     android: {
