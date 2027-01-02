@@ -2,6 +2,15 @@
 
 [Android release builds](android-release.md) covers signed APKs and updates. [Server behavior](behavior.md) covers the upload protocol, versions, search and expiry. [Android development](android-dev.md) explains how to start a checkout and connect an emulator.
 
+## Android demos for 0.2.0
+
+These recordings use sample data on a Pixel emulator. The install walkthrough uses earlier Preview builds to show an in-place upgrade.
+
+- [Swipe between machines, switch tabs and change the machine order](android-demos/gallery.mp4)
+- [Inspect a file, scroll by date, upload and delete](android-demos/interactions.mp4)
+- [Share from Files, return while uploading and cancel a second share](android-demos/share.mp4)
+- [Install from the web and update with a transfer in the queue](android-demos/install-update.mp4)
+
 ## Sharing into Carryall
 
 Build this first. From Android's share menu, send a link, text or a batch of files or photos to Carryall, even when the app is closed.
