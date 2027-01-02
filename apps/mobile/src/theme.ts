@@ -3,7 +3,7 @@ import { Atom } from "effect/reactivity";
 import type { EventSubscription } from "expo";
 import { requireNativeModule } from "expo";
 import { useEffect } from "react";
-import { Appearance } from "react-native";
+import { Appearance, AppState } from "react-native";
 
 import type { Palette, Theme } from "./palette.ts";
 import { black, materialYou } from "./palette.ts";
@@ -65,10 +65,21 @@ export const useSystemAppearance = () => {
   const follow = useAtomValue(usesMaterialYou);
 
   useEffect(() => {
-    Appearance.setColorScheme(follow ? "auto" : "dark");
-  }, [follow]);
+    const apply = () => {
+      Appearance.setColorScheme(follow ? "auto" : "dark");
+      void native.setLightNavigation(light);
+    };
 
-  useEffect(() => {
-    void native.setLightNavigation(light);
-  }, [light]);
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state === "active") {
+        apply();
+      }
+    });
+
+    apply();
+
+    return () => {
+      subscription.remove();
+    };
+  }, [follow, light]);
 };

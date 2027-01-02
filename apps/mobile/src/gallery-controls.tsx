@@ -263,7 +263,7 @@ export const SearchBar = ({
           placeholder="Search files"
           placeholderTextColor={c.dim}
           returnKeyType="search"
-          selectionColor={c.raise}
+          selectionColor={c.selection}
           cursorColor={c.ink}
           style={[styles.flex, styles.label, { color: c.ink }]}
           value={query}
@@ -331,7 +331,6 @@ const styles = StyleSheet.create({
     alignItems: "center",
     flex: 1,
     flexDirection: "row",
-    marginRight: -6,
   },
   icon: {
     alignItems: "center",

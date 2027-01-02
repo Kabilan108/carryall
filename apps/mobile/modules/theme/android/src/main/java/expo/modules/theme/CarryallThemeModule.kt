@@ -3,7 +3,6 @@ package expo.modules.theme
 import android.content.ComponentCallbacks
 import android.content.Context
 import android.content.res.Configuration
-import android.content.res.Resources
 import android.os.Build
 import android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
 import androidx.annotation.RequiresApi
@@ -18,8 +17,20 @@ class CarryallThemeModule : Module() {
   private val settings
     get() = context.getSharedPreferences("carryall_settings", Context.MODE_PRIVATE)
 
+  @Volatile private var registered: Context? = null
+
   private val callbacks = object : ComponentCallbacks {
-    override fun onConfigurationChanged(newConfig: Configuration) = sendEvent("onChange")
+    private var colors = emptyList<Int>()
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+      val app = registered ?: return
+      val current = app.systemColors()
+      if (current != colors) {
+        colors = current
+        sendEvent("onChange")
+      }
+    }
 
     @Deprecated("Deprecated in Java")
     override fun onLowMemory() = Unit
@@ -29,9 +40,12 @@ class CarryallThemeModule : Module() {
     Name("CarryallTheme")
     Events("onChange")
 
-    OnCreate { context.registerComponentCallbacks(callbacks) }
+    OnCreate { registered = context.also { it.registerComponentCallbacks(callbacks) } }
 
-    OnDestroy { appContext.reactContext?.applicationContext?.unregisterComponentCallbacks(callbacks) }
+    OnDestroy {
+      registered?.unregisterComponentCallbacks(callbacks)
+      registered = null
+    }
 
     Function("dynamic") { Build.VERSION.SDK_INT >= Build.VERSION_CODES.S }
 
@@ -41,10 +55,7 @@ class CarryallThemeModule : Module() {
       settings.edit().putBoolean("materialYou", on).apply()
     }
 
-    Function("night") {
-      val mode = Resources.getSystem().configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
-      mode == Configuration.UI_MODE_NIGHT_YES
-    }
+    Function("night") { context.nightMode() == Configuration.UI_MODE_NIGHT_YES }
 
     Function("tone") { palette: String, tone: Float ->
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -65,14 +76,22 @@ class CarryallThemeModule : Module() {
   }
 }
 
+private fun Context.nightMode() =
+  resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+
+@RequiresApi(Build.VERSION_CODES.S)
+private val palettes = mapOf(
+  "accent1" to android.R.color.system_accent1_600,
+  "accent2" to android.R.color.system_accent2_600,
+  "neutral1" to android.R.color.system_neutral1_600,
+  "neutral2" to android.R.color.system_neutral2_600,
+)
+
+@RequiresApi(Build.VERSION_CODES.S)
+private fun Context.systemColors() = palettes.values.map(::getColor) + nightMode()
+
 @RequiresApi(Build.VERSION_CODES.S)
 private fun Context.tone(palette: String, tone: Float): String {
-  val source = when (palette) {
-    "accent1" -> android.R.color.system_accent1_600
-    "accent2" -> android.R.color.system_accent2_600
-    "neutral1" -> android.R.color.system_neutral1_600
-    "neutral2" -> android.R.color.system_neutral2_600
-    else -> throw IllegalArgumentException("Unknown palette $palette")
-  }
+  val source = palettes.getValue(palette)
   return "#%06x".format(getColorStateList(source).withLStar(tone).defaultColor and 0xFFFFFF)
 }

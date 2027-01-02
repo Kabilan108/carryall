@@ -33,6 +33,21 @@ const contrast = (one: string, two: string) => {
   return Math.max(a, b) / Math.min(a, b);
 };
 
+const selected = (selection: string, surface: string) => {
+  const alpha = Number.parseInt(selection.slice(7), 16) / 255;
+
+  const channels = [1, 3, 5].map((start) => {
+    const over = Number.parseInt(selection.slice(start, start + 2), 16);
+    const under = Number.parseInt(surface.slice(start, start + 2), 16);
+
+    return Math.round(over * alpha + under * (1 - alpha))
+      .toString(16)
+      .padStart(2, "0");
+  });
+
+  return `#${channels.join("")}`;
+};
+
 const name = (palette: string, tone: number) => `${palette} ${tone}`;
 
 const themes: readonly (readonly [string, Theme])[] = [
@@ -51,6 +66,12 @@ describe("themes", () => {
           `${text} on ${surface}`
         );
       }
+    }
+
+    for (const field of ["panel", "well"] as const) {
+      const highlight = selected(theme.selection, theme[field]);
+      assert.isAtLeast(contrast(theme.ink, highlight), 4.5);
+      assert.isAtLeast(contrast(highlight, theme[field]), 1.5);
     }
 
     assert.isAtLeast(contrast(theme.onAccent, theme.accent), 4.5);
